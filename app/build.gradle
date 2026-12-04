@@ -11,8 +11,8 @@ android {
         // 需求：最低不大于安卓 9，越低越好 → 定在 Android 5.0（API 21）
         minSdk 21
         targetSdk 34
-        versionCode 3
-        versionName "0.1.2"
+        versionCode 4
+        versionName "0.2.0"
         resConfigs "zh", "en"
     }
 
@@ -43,6 +43,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
         encoding = 'UTF-8'
+        // 低版本安卓（5.x/6.x）没有 java.time / Stream / Optional 等 Java 8+ API，
+        // 打开脱糖，第三方库（WebRTC）万一用到也不会在运行时 NoClassDefFoundError。
+        coreLibraryDesugaringEnabled true
     }
 
     // 源码里有大量中文（提示语、日志、注释），必须显式指定 UTF-8，
@@ -69,6 +72,9 @@ android {
 }
 
 dependencies {
+    // Java 8+ API 脱糖（低版本安卓上也能跑第三方库里的 Java 8 调用）
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+
     // WebRTC（含 DataChannel 与音频设备模块）；minSdk 21
     implementation 'io.github.webrtc-sdk:android:125.6422.07'
     // WebSocket 信令客户端（API 21 可用）

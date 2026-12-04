@@ -262,6 +262,27 @@ public final class Store extends SQLiteOpenHelper {
         getWritableDatabase().insert("messages", null, v);
     }
 
+    /** 最近一条文本消息（手机端主界面显示用）。 */
+    public JSONObject lastMessage() {
+        android.database.Cursor c = null;
+        try {
+            c = getReadableDatabase().rawQuery(
+                    "SELECT id, text, teacher, ts FROM messages ORDER BY id DESC LIMIT 1", null);
+            if (c.moveToFirst()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getLong(0));
+                o.put("text", c.getString(1));
+                o.put("teacher", c.getString(2));
+                o.put("ts", c.getString(3));
+                return o;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            close(c);
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------- events
     public void log(String kind, String detail) {
         try {

@@ -60,7 +60,34 @@ public final class EdgeTts {
      * @param rate  语速百分比（-50~50）
      * @return 生成好的 mp3 文件；失败返回 null
      */
+    /**
+     * 合成一段中文语音：**多通道回退**。
+     *
+     * <ol>
+     *   <li>微软 edge-tts（音质最好，但 2026 年起改成 v2 加密 token，接口常变 → 失败很快）；</li>
+     *   <li>百度在线语音（`fanyi.baidu.com/gettts`，国内直连、不需要密钥）；</li>
+     * </ol>
+     * 两条都不行就返回 null，由 {@link Speaker} 退回系统 TTS。
+     */
     public static File synth(android.content.Context ctx, String text, String voice, int rate) {
+        File f = null;
+        try {
+            f = edge(ctx, text, voice, rate);
+        } catch (Throwable e) {
+            Log.w(TAG, "edge 通道异常", e);
+        }
+        if (f != null) {
+            return f;
+        }
+        try {
+            return baidu(ctx, text, rate);
+        } catch (Throwable e) {
+            Log.w(TAG, "百度通道异常", e);
+            return null;
+        }
+    }
+
+    private static File edge(android.content.Context ctx, String text, String voice, int rate) {
         String v = (voice == null || voice.length() == 0 || voice.startsWith("sys:"))
                 ? "zh-CN-XiaoxiaoNeural" : voice;
         if (v.startsWith("edge:")) {
@@ -258,5 +285,91 @@ public final class EdgeTts {
         } catch (Exception ignored) {
         }
         return o;
+    }
+
+    // ============================================================== 百度在线语音
+    /**
+     * 百度在线语音：`GET https://fanyi.baidu.com/gettts?lan=zh&text=…&spd=5&source=web`
+     * 直接返回 mp3。国内可直连、不需要密钥，作为 edge 不通时的兜底。
+     *
+     * @param rate 语速 -50~50，映射到百度 spd 1~5（默认 5 最快）
+     */
+    private static File baidu(android.content.Context ctx, String text, int rate) {
+        File cacheDir = new File(ctx.getCacheDir(), "tts");
+        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
+            return null;
+        }
+        int spd = 3;
+        if (rate <= -30) {
+            spd = 1;
+        } else if (rate < 0) {
+            spd = 2;
+        } else if (rate < 25) {
+            spd = 4;
+        } else {
+            spd = 5;
+        }
+        final File out = new File(cacheDir, sha1("baidu|" + spd + "|" + text) + ".mp3");
+        if (out.exists() && out.length() > 1024) {
+            return out;
+        }
+        String url = "https://fanyi.baidu.com/gettts?lan=zh&spd=" + spd
+                + "&source=web&text=" + urlEncode(text);
+        Response resp = null;
+        FileOutputStream fos = null;
+        try {
+            OkHttpClient c = Tls.client(ctx).newBuilder()
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .build();
+            resp = c.newCall(new Request.Builder().url(url)
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+                    .build()).execute();
+            if (resp.code() != 200 || resp.body() == null) {
+                Log.w(TAG, "百度语音 HTTP " + resp.code());
+                return null;
+            }
+            byte[] data = resp.body().bytes();
+            if (data.length < 1024) {
+                Log.w(TAG, "百度语音返回太小：" + data.length + " 字节");
+                return null;
+            }
+            // 只认 mp3（ID3 或 0xFF 0xEx/0xFx 帧头）
+            boolean mp3 = (data[0] == 'I' && data[1] == 'D' && data[2] == '3')
+                    || ((data[0] & 0xFF) == 0xFF && ((data[1] & 0xE0) == 0xE0));
+            if (!mp3) {
+                Log.w(TAG, "百度语音返回的不是 mp3");
+                return null;
+            }
+            fos = new FileOutputStream(out);
+            fos.write(data);
+            fos.flush();
+            return out;
+        } catch (Exception e) {
+            Log.w(TAG, "百度语音失败：" + e);
+            return null;
+        } finally {
+            if (fos != null) {
+                try {
+                    fos.close();
+                } catch (Exception ignored) {
+                }
+            }
+            if (resp != null) {
+                try {
+                    resp.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String urlEncode(String s) {
+        try {
+            return java.net.URLEncoder.encode(s == null ? "" : s, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 }
