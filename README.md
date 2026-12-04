@@ -174,10 +174,12 @@ app/src/main/java/com/xiaoli/xhzx/classcaller/
 
 1. **设为主屏幕应用**（不需要提权）：`设置 → 应用 → 默认应用 → 主屏幕应用` 选本 App，
    开机、按 Home 都会回到叫号界面 —— 这就是「开机自动打开软件」。
-2. **设备所有者**（要提权，能力最强）：
-   - 本机直接设：`adb shell dpm set-device-owner com.xiaoli.xhzx.classcaller/.priv.CcAdmin`
-   - 或者装 **Dhizuku**（Android 6.0+）并在 App 里点「Dhizuku 授权」，
-     我们的服务会跑在 Dhizuku 的设备所有者进程里借用权限。
+2. **设备所有者（只走 Dhizuku，能力最强）**：装 **Dhizuku**（Android 6.0+）并把
+   *Dhizuku 自己*激活成设备所有者，然后在本 App 点「Dhizuku 授权」，
+   我们的服务会跑在 Dhizuku 的设备所有者进程里借用权限。
+
+> 本 App **不会把自己申请成设备所有者**（这样不会和 Dhizuku 抢、也不会让用户混淆），
+> 提权只有 Dhizuku 这一条路。
 
 能禁的：音量键、WiFi/移动数据/飞行模式开关、装应用、恢复出厂、安全模式、多用户、
 USB 传文件、状态栏下拉、锁屏、Home/最近任务/**长按电源菜单**（Kiosk）。

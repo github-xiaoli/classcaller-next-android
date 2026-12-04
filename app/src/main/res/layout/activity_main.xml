@@ -43,13 +43,12 @@
             android:textColor="#D8E2FB"
             android:textSize="16sp" />
 
-        <ProgressBar
+        <!-- 自绘转圈：系统 ProgressBar 在部分机型上不转，所以自己画 -->
+        <com.xiaoli.xhzx.classcaller.ui.SpinnerView
             android:id="@+id/splash_spinner"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginTop="30dp"
-            android:indeterminate="true"
-            android:indeterminateTint="#FFFFFF" />
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:layout_marginTop="30dp" />
 
         <TextView
             android:id="@+id/splash_text"

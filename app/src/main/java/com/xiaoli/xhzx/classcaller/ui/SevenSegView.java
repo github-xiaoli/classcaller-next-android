@@ -54,19 +54,19 @@ public class SevenSegView extends View {
 
     public SevenSegView(Context context, AttributeSet attrs) {
         super(context, attrs);
-        int accent = Color.parseColor("#2A5BD7");
+        int red = 0xFFE5231B;                   // 学号统一用红色（像真实 LED 显示屏）
         onPaint.setStyle(Paint.Style.STROKE);
         onPaint.setStrokeCap(Paint.Cap.ROUND);
-        onPaint.setColor(accent);
+        onPaint.setColor(red);
         offPaint.setStyle(Paint.Style.STROKE);
         offPaint.setStrokeCap(Paint.Cap.ROUND);
-        offPaint.setColor(0x14000000);          // 关掉的段：很淡
-        textPaint.setColor(accent);
+        offPaint.setColor(0x1AE5231B);          // 关掉的段：很淡的红
+        textPaint.setColor(red);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
     }
 
-    /** 点亮色（一般传系统主题色）。 */
+    /** 点亮色（默认红色；一般不用改）。 */
     public void setSegmentColor(int color) {
         onPaint.setColor(color);
         textPaint.setColor(color);
