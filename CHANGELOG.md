@@ -1,5 +1,24 @@
 # 更新记录
 
+## v0.2.7（开机自启在真机上打通）
+
+真机实测（联想 TB310FU / Android 16，设备上设了**滑动解锁**，且全程**不碰屏幕**）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 开机服务自启 | ✅ `BootReceiver` 起来后局域网 HTTP 立刻可用（`/api/health` 200） |
+| 点亮屏幕 | ✅ 加 `ACQUIRE_CAUSES_WAKEUP` 唤醒锁，开机后自动亮屏（`mWakefulness=Awake`） |
+| 顶掉滑动锁屏 | ✅ `setShowWhenLocked` + `FLAG_DISMISS_KEYGUARD` + `requestDismissKeyguard`，
+`isKeyguardShowing=false` |
+| 回到叫号界面 | ✅ `topResumedActivity=com.xiaoli.xhzx.classcaller/.ui.MainActivity` |
+| 全屏横屏 | ✅ `cur=1340x800`（之前竖屏时会被系统「信箱化」压成上一条 + 下边全黑） |
+
+- 设置「主屏幕应用」后，开机 = 直接进叫号屏，不需要任何点击。
+- 想锁死屏幕方向：设备所有者路径在 `Protect` 里用 `setSystemSetting` 关自动旋转 + 钉 90°，
+  设置页「立即应用保护」时一起下发（API 28+）。
+- 注：**设了 PIN/图案的安全锁屏**普通 App 顶不掉，那种要靠设备所有者
+  `setKeyguardDisabled(true)`；滑动解锁属于非安全锁屏，本 App 自己就能顶掉。
+
 ## v0.2.6
 
 - **新版遥控网页上线**：<https://classcaller.xhzx.qzz.io/>（Cloudflare Pages 项目 `classcaller-next`，
