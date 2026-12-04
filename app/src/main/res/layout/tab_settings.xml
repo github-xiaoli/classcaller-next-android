@@ -437,6 +437,14 @@
                 android:text="同时禁用 USB 调试（断电一样的保护；一旦开启 adb 就连不上，要恢复只能在本页点「撤销全部限制」）"
                 android:textSize="13sp" />
 
+            <Button
+                android:id="@+id/priv_unlock_once"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="临时解锁一次（退出 Kiosk / 屏幕固定，下次开 App 再锁）" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

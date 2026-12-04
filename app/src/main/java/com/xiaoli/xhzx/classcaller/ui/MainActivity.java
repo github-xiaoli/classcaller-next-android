@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler();
     /** 每个进程只跑一次启动流程（横竖屏切换会重建 Activity，不能重放启动页）。 */
     private static boolean sStarted;
+    /** 这一次运行里是否被「临时解锁」过：解锁后不再自动重新锁定，重启 App 才恢复。 */
+    private static boolean sKioskPaused;
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -600,17 +602,60 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 进入 Kiosk（锁定任务）。
+     *
+     * <p>关键：如果本 App **没有**被设备所有者列入锁定任务白名单，
+     * `startLockTask()` 会退化成系统的「屏幕固定」，每次启动都弹一个
+     * 「应用已固定 / 此屏幕会固定显示…」的对话框糊在脸上。
+     * 所以必须先问 {@link android.app.admin.DevicePolicyManager#isLockTaskPermitted}，
+     * 只有确实被允许时才锁。
+     */
+    /**
+     * 临时解锁一次：退出 Kiosk / 屏幕固定，让用户能回桌面、改设置。
+     *
+     * <p>只对「本次运行」有效 —— 下次打开 App 会重新锁上，
+     * 免得学生随手一点就永久解除保护。
+     */
+    public void exitKioskOnce() {
+        sKioskPaused = true;
+        boolean ok = false;
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            int state = am == null ? 0 : am.getLockTaskModeState();
+            if (state != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
+                stopLockTask();
+                ok = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        Ui.toast(this, ok ? "已临时解锁（下次打开 App 会重新锁定）"
+                : "当前没有处于锁定状态");
+        refreshMain();
+    }
+
     private void maybeKiosk() {
         try {
+            if (sKioskPaused) {
+                return;                     // 用户刚点过「临时解锁一次」
+            }
             if (!Cfg.get(this).bool("kiosk_enabled")) {
                 return;
             }
             if ("none".equals(Priv.kind(this))) {
                 return;
             }
-            if (Build.VERSION.SDK_INT >= 21) {
-                startLockTask();
+            if (Build.VERSION.SDK_INT < 21) {
+                return;
             }
+            android.app.admin.DevicePolicyManager dpm =
+                    (android.app.admin.DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+            if (dpm == null || !dpm.isLockTaskPermitted(getPackageName())) {
+                // 没白名单就不锁：宁可少一层保护，也不要每次开机弹窗
+                return;
+            }
+            startLockTask();
         } catch (Throwable ignored) {
         }
     }

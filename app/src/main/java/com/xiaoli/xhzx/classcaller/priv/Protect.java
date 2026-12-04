@@ -255,7 +255,13 @@ public final class Protect {
             }
             if (doKiosk) {
                 try {
-                    dpm.setLockTaskPackages(admin, new String[]{ctx.getPackageName()});
+                    // 注意：这段代码跑在 Dhizuku 的进程里，ctx.getPackageName() 是 Dhizuku，
+            // 所以必须由调用方把「本 App 的包名」传进来，白名单才不会写错人。
+            String appPkg = opt.optString("self_pkg", ctx.getPackageName());
+            if (appPkg.length() == 0) {
+                appPkg = ctx.getPackageName();
+            }
+            dpm.setLockTaskPackages(admin, new String[]{appPkg});
                     done.put("锁定任务白名单", true);
                 } catch (Throwable e) {
                     failed.put("锁定任务白名单：" + e.getMessage());

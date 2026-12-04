@@ -225,6 +225,15 @@ public class SettingsTab {
                         }
                     }
                 });
+        ((Button) root.findViewById(R.id.priv_unlock_once)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof com.xiaoli.xhzx.classcaller.ui.MainActivity) {
+                            ((com.xiaoli.xhzx.classcaller.ui.MainActivity) a).exitKioskOnce();
+                        }
+                    }
+                });
         ((Button) root.findViewById(R.id.btn_test_tts)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -649,6 +658,7 @@ public class SettingsTab {
             opt.put("airplaneOff", false);
             android.widget.CheckBox dl = (android.widget.CheckBox) root.findViewById(R.id.priv_debug_lock);
             opt.put("debugLock", dl != null && dl.isChecked());
+            opt.put("self_pkg", a.getPackageName());   // 锁定任务白名单要用真正的本 App 包名
         } catch (Exception ignored) {
         }
         JSONObject cfgPatch = new JSONObject();
