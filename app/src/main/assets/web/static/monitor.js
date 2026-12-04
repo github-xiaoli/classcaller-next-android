@@ -39,7 +39,7 @@
       $("cam-fps").value = String(pref.fps || d.fps || 15);
       if (!sel.value) sel.value = String(d.index || 0);
       if (state.remote) {
-        $("talk-status").textContent = "对讲：手机说话 → 教室电脑音箱出声，电脑端会出现红色提示条。";
+        $("talk-status").textContent = "对讲：手机说话 → 设备音箱出声，电脑端会出现红色提示条。";
       }
     } catch (e) { toast("读不到摄像头列表：" + e.message); }
   }
@@ -118,7 +118,7 @@
         if (window.P2P && !P2P.isReady()) {
           await P2P.connect(P2P.savedRoom(), P2P.savedPin(), "camera");
         }
-      } catch (e) { toast("连不上教室电脑，只能看本机画面：" + e.message); }
+      } catch (e) { toast("连不上设备，只能看本机画面：" + e.message); }
       startHttp();
     }
   }
@@ -164,7 +164,7 @@
       await P2P.startTalk();
       $("btn-talk-stop").classList.remove("hidden");
       $("btn-talk").classList.add("hidden");
-      $("talk-status").textContent = "对讲中：教室电脑音箱会出声，说完点「结束对讲」。";
+      $("talk-status").textContent = "对讲中：设备音箱会出声，说完点「结束对讲」。";
     } catch (e) {
       toast("打不开麦克风：" + e.message);
     }

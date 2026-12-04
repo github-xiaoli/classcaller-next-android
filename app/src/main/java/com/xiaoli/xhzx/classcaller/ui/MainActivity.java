@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
     private static boolean sStarted;
     /** 这一次运行里是否被「临时解锁」过：解锁后不再自动重新锁定，重启 App 才恢复。 */
     private static boolean sKioskPaused;
+    /** 文字自适应的布局监听只挂一次。 */
+    private boolean sFitHooked;
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -536,6 +538,18 @@ public class MainActivity extends Activity {
         mainText.setTypeface(Typeface.DEFAULT_BOLD);
         mainText.setText(sb);
         fitTextToView();
+        if (!sFitHooked) {
+            sFitHooked = true;
+            mainText.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t2, int r, int b,
+                                           int ol, int ot, int or, int ob) {
+                    if (b - t2 != ob - ot) {
+                        fitTextToView();       // 尺寸变了（旋转/改字号）重新适配一次
+                    }
+                }
+            });
+        }
     }
 
     /**
@@ -554,7 +568,9 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     int w = tv.getWidth() - tv.getPaddingLeft() - tv.getPaddingRight();
-                    int h = tv.getHeight() - tv.getPaddingTop() - tv.getPaddingBottom();
+                    // 高度再留 4% 余量：粗体中文的行高比理论值略高，不留会被切掉最后一笔
+                    int h = (int) ((tv.getHeight() - tv.getPaddingTop()
+                            - tv.getPaddingBottom()) * 0.96f);
                     CharSequence cs = tv.getText();
                     if (w <= 0 || h <= 0 || cs == null || cs.length() == 0) {
                         return;
@@ -579,7 +595,8 @@ public class MainActivity extends Activity {
                             hi = mid;
                         }
                     }
-                    tv.setTextSize(best);
+                    // 上限 64sp：叫号语再长也别压过上面的大号学号
+                    tv.setTextSize(Math.min(best, 64f));
                 } catch (Throwable ignored) {
                 }
             }

@@ -1,6 +1,6 @@
 /* P2P 直连传输层（远端页面用）—— 按「主机名 + PIN」连接
  *
- * 教室电脑是 WebRTC 主机；这个文件让手机通过信令找到它，然后：
+ * 设备是 WebRTC 主机；这个文件让手机通过信令找到它，然后：
  *   - 屏幕画面 → 媒体轨道（<video>，再由页面画到 canvas）
  *   - 所有命令   → 数据通道，格式与 /api/rpc 完全一致
  *   - 文件传输   → 数据通道按块读写
@@ -296,11 +296,11 @@ const P2P = (() => {
           clearTimeout(timer);
           if (msg.type === "welcome") {
             if (!msg.host) {
-              // 教室电脑可能还没开 P2P：保持连接，等它上线（host-join）再继续
-              S.lastError = "正在等待教室电脑上线…";
+              // 设备可能还没开 P2P：保持连接，等它上线（host-join）再继续
+              S.lastError = "正在等待设备上线…";
               emit();
               hostTimer = setTimeout(
-                () => reject(new Error("教室电脑没有响应（主机名可能不对，或它没开 P2P）")),
+                () => reject(new Error("设备没有响应（主机名可能不对，或它没开 P2P）")),
                 45000
               );
               return;
@@ -321,7 +321,7 @@ const P2P = (() => {
           } else if (msg.type === "ice") {
             await onIce(msg);
           } else if (msg.type === "host-leave") {
-            S.lastError = "教室电脑已离线";
+            S.lastError = "设备已离线";
             emit();
           } else if (msg.type === "pong") {
             /* 心跳 */
@@ -460,9 +460,9 @@ const P2P = (() => {
 
   let talkTracks = [];
 
-  /** 对讲：把手机麦克风作为音频轨推给教室电脑，由电脑喇叭放出来。 */
+  /** 对讲：把手机麦克风作为音频轨推给设备，由电脑喇叭放出来。 */
   async function startTalk() {
-    if (!S.pc) throw new Error("还没连上教室电脑");
+    if (!S.pc) throw new Error("还没连上设备");
     if (talkTracks.length) return true;
     const media = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     media.getAudioTracks().forEach((t) => {

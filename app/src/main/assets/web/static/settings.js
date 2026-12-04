@@ -338,8 +338,8 @@
     bind();
     // 远端静态站靠 URL 决定显示哪一栏（本机是服务端渲染好的；页面切换按钮已按要求去掉）
     const raw = (location.pathname.replace(/\/$/, "").split("/").pop() || "personal");
-    const key = ["personal", "network", "control", "update"].includes(raw) ? raw : "personal";
-    ["personal", "network", "control", "update"].forEach((k) => {
+    const key = ["personal"].includes(raw) ? raw : "personal";
+    ["personal"].forEach((k) => {
       const sec = $("tab-" + k);
       if (sec) sec.classList.toggle("hidden", k !== key);
     });
@@ -359,7 +359,7 @@
         });
       }
       fill();
-      if ($("tab-network")) await loadNetwork();
+      
     } catch (e) { toast(e.message); }
     CC.fillDrawer();
   },

@@ -1,13 +1,13 @@
 /* 班级叫号器 v3 · 前端公共运行时
  *
  * 同一套页面跑在两种地方：
- *   1) 教室电脑本机/局域网（HTTP）—— CC.api 走 /api/rpc
+ *   1) 设备本机/局域网（HTTP）—— CC.api 走 /api/rpc
  *   2) Cloudflare Pages 上的远端页（P2P）—— CC.api 走数据通道，命令格式完全一样
  *
  * 页面代码不需要关心走哪条路，所以叫号、名册、文件、远控的逻辑只写一遍。
  */
 const CC = (() => {
-  const LS_DEVICES = "cc_devices";   // 手机记住连过的教室电脑
+  const LS_DEVICES = "cc_devices";   // 手机记住连过的设备
   const SS_CHOSEN = "cc_device_ok";  // 本次浏览已经选过设备
 
   const state = {
@@ -86,12 +86,12 @@ const CC = (() => {
     if (window.P2P && P2P.isReady()) return;
     if (await remoteBoot()) return;
     if (promptDismissed) {
-      throw new Error("还没连接教室电脑，点右下角「切换设备」重新连接");
+      throw new Error("还没连接设备，点右下角「切换设备」重新连接");
     }
     await connectDialog();
     if (!P2P.isReady()) {
       promptDismissed = true;
-      throw new Error("还没连上教室电脑，点右下角「切换设备」重新连接");
+      throw new Error("还没连上设备，点右下角「切换设备」重新连接");
     }
     promptDismissed = false;
     armAutoReconnect();
@@ -166,7 +166,7 @@ const CC = (() => {
       mask.innerHTML =
         '<div class="modal" style="max-width:460px">' +
         '<div class="modal-head" style="display:flex;align-items:center;gap:10px">' +
-        "<h3 style=\"flex:1\">连接教室电脑</h3>" +
+        "<h3 style=\"flex:1\">连接设备</h3>" +
         '<button class="btn primary small" id="cc-add-dev">＋ 添加设备</button>' +
         '<button class="cc-dlg-close" id="cc-dlg-close" title="关闭" aria-label="关闭">×</button>' +
         "</div>" +
@@ -225,9 +225,9 @@ const CC = (() => {
 
         body.innerHTML =
           (known.length ? rows : '<p class="hint">还没有添加过设备，点右上角「＋ 添加设备」，'
-            + "填教室电脑的主机名和 PIN 就行。</p>") +
+            + "填设备的主机名和 PIN 就行。</p>") +
           '<p class="hint cc-dlg-msg" style="min-height:20px;margin-top:10px"></p>' +
-          '<p class="hint">主机名和 PIN 在教室电脑的「设置 → 内网服务」里；画面和文件只在手机与那台电脑之间直连。</p>';
+          '<p class="hint">主机名和 PIN 在设备的「设置 → 内网服务」里；画面和文件只在手机与那台电脑之间直连。</p>';
 
         body.querySelectorAll(".cc-dev-go").forEach((b) => {
           b.addEventListener("click", () => {
@@ -241,7 +241,7 @@ const CC = (() => {
           b.addEventListener("click", (ev) => {
             ev.stopPropagation();
             const host = b.dataset.host;
-            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台手机不再记住它，教室电脑和云端登记不受影响）")) return;
+            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台手机不再记住它，设备和云端登记不受影响）")) return;
             forgetDevice(host);
             try { localStorage.removeItem("cc_pin_" + host); } catch (e) { /* 忽略 */ }
             renderList();
@@ -277,7 +277,7 @@ const CC = (() => {
           '<div class="cc-field"><label>PIN 码</label>' +
           '<input id="cc-add-pin" inputmode="numeric" maxlength="6" type="password" placeholder="6 位数字" /></div>' +
           '<div class="cc-field"><label>设备名（可选）</label>' +
-          '<input id="cc-add-name" maxlength="24" placeholder="例如 三年二班教室电脑" /></div>' +
+          '<input id="cc-add-name" maxlength="24" placeholder="例如 三年二班设备" /></div>' +
           '<p class="hint cc-dlg-msg" style="min-height:20px;margin-top:8px"></p>' +
           '<div style="display:flex;gap:10px;margin-top:6px">' +
           '<button class="btn primary" id="cc-add-go">保存并连接</button>' +

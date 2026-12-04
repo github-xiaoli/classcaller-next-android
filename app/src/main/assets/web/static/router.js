@@ -27,9 +27,7 @@ const CC_PAGEDEFS = {};
 let ccCurrent = null;
 let ccBusy = false;
 
-/* ---------------- 组织名称 ----------------
- * 网页「个性化」里改的组织名称，缓存在 localStorage，
- * 这样切页、刷新、甚至没登录时都能立刻显示，不用每次等 RPC。 */
+/* ---------------- 组织名称 ---------------- */
 function applyOrg() {
   const org = String(localStorage.getItem("cc_org") || "").trim();
   if (!org) return;
@@ -162,7 +160,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (view) {
       view.className = "page-wrap";
       view.innerHTML = '<div class="panel" style="max-width:420px;margin:36px auto;text-align:center">'
-        + '<p class="hint">正在准备连接教室电脑…</p></div>';
+        + '<p class="hint">正在准备连接设备…</p></div>';
     }
     try {
       await CC.connectDialog();

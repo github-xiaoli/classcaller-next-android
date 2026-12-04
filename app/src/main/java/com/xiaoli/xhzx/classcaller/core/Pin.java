@@ -250,7 +250,7 @@ public final class Pin {
     public Object[] verify(String pin) {
         synchronized (lock) {
             if (blocked()) {
-                return new Object[]{Boolean.FALSE, "外部访问已关闭，请在教室电脑本机上重新开启"};
+                return new Object[]{Boolean.FALSE, "外部访问已关闭，请在设备本机上重新开启"};
             }
             long left = lockedFor();
             if (left > 0) {
@@ -288,7 +288,7 @@ public final class Pin {
                 } catch (Exception ignored) {
                 }
                 return new Object[]{Boolean.FALSE,
-                        "错误过多，已关闭一切外部访问，请到教室电脑本机重新开启"};
+                        "错误过多，已关闭一切外部访问，请到设备本机重新开启"};
             }
             lockUntil = System.currentTimeMillis() + LOCK_SECONDS * 1000L;
             return new Object[]{Boolean.FALSE, "输错 " + MAX_FAILS + " 次，已锁定 5 分钟"};
