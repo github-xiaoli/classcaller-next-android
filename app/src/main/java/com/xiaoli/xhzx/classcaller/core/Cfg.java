@@ -69,7 +69,8 @@ public final class Cfg {
         d.put("talk_enabled", true);
         // ---------- 提权（安卓特有） ----------
         d.put("kiosk_enabled", false);
-        d.put("lan_token", "");          // 局域网登录用的 Cookie，存起来重启后仍有效
+        d.put("lan_token", "");
+        d.put("write_settings_asked", false);   // 是否已经引导过「修改系统设置」授权          // 局域网登录用的 Cookie，存起来重启后仍有效
         return d;
     }
 

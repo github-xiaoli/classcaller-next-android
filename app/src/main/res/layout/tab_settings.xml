@@ -410,6 +410,41 @@
                 android:layout_height="wrap_content" android:text="设备保护（提权）" />
 
             <TextView
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="组织名称：锁屏上「此设备由 XXX 管理」的名字，需要设备所有者权限（Dhizuku）。" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/set_org_name"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input"
+                    android:hint="例如：三年二班教室设备"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:maxLength="40"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/priv_org_save"
+                    style="@style/BtnPrimary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="46dp"
+                    android:layout_marginLeft="8dp"
+                    android:text="设置" />
+            </LinearLayout>
+
+            <TextView
                 android:id="@+id/priv_state"
                 style="@style/Hint"
                 android:layout_width="match_parent"

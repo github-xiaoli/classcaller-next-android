@@ -1,5 +1,7 @@
 package com.xiaoli.xhzx.classcaller.ui;
 
+
+import com.xiaoli.xhzx.classcaller.core.Speaker;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -85,6 +87,81 @@ public class MainActivity extends Activity {
     private LogsTab logsTab;
 
     private final Handler handler = new Handler();
+
+    /**
+     * 高频叫号时的显示队列。
+     *
+     * <p>需求：**语音播报完，才显示下一个数字**。所以收到新叫号先入队，
+     * 屏幕显示队首那条；等 Speaker 回调「播完了」（tag=call:&lt;id&gt;）再出队，
+     * 队首换人，屏幕才跳到下一个学号。
+     */
+    private final java.util.ArrayDeque<JSONObject> callQueue = new java.util.ArrayDeque<JSONObject>();
+    private long lastQueuedCallId = 0;
+    private boolean queuePrimed;
+    /** 正在播报的叫号 id：>0 时屏幕锁定显示它，等它播完再换。 */
+    private volatile long speakingCallId = 0;
+    /** 上一次显示的学号：变了才记一条日志，方便核对「播完才换数字」。 */
+    private String lastShownNumber = "";
+    /**
+     * 开播回调：语音一开始播某条叫号，屏幕就切到那一条。
+     *
+     * <p>这样就实现了「高频叫号时，语音播报完再显示下一个数字」：
+     * 下一条语音没开始播之前，屏幕上一直是正在念的那一个学号。
+     */
+    private final Speaker.Started speakerStarted = new Speaker.Started() {
+        @Override
+        public void onStart(final String tag) {
+            if (tag == null || !tag.startsWith("call:")) {
+                return;
+            }
+            final long id;
+            try {
+                id = Long.parseLong(tag.substring(5));
+            } catch (Exception e) {
+                return;
+            }
+            speakingCallId = id;
+            Ui.run(new Runnable() {
+                @Override
+                public void run() {
+                    showCallById(id);
+                }
+            });
+        }
+    };
+
+    private final Speaker.Done speakerDone = new Speaker.Done() {
+        @Override
+        public void onDone(String tag) {
+            if (tag == null || !tag.startsWith("call:")) {
+                return;
+            }
+            long id;
+            try {
+                id = Long.parseLong(tag.substring(5));
+            } catch (Exception e) {
+                return;
+            }
+            speakingCallId = 0;
+            boolean popped = false;
+            synchronized (callQueue) {
+                JSONObject head = callQueue.peekFirst();
+                if (head != null && head.optLong("id") == id) {
+                    callQueue.pollFirst();
+                    popped = true;
+                }
+            }
+            if (!popped) {
+                return;
+            }
+            Ui.run(new Runnable() {
+                @Override
+                public void run() {
+                    refreshMain();
+                }
+            });
+        }
+    };
     /** 每个进程只跑一次启动流程（横竖屏切换会重建 Activity，不能重放启动页）。 */
     private static boolean sStarted;
     /** 这一次运行里是否被「临时解锁」过：解锁后不再自动重新锁定，重启 App 才恢复。 */
@@ -149,6 +226,11 @@ public class MainActivity extends Activity {
         // 启动页背景、二级页顶栏也跟随系统主题色
         Skin.tintBackgrounds(this, R.id.screen_splash, R.id.secondary_topbar);
 
+        Speaker.addStartListener(speakerStarted);
+        Speaker.addDoneListener(speakerDone);
+        try {
+        } catch (Throwable ignored) {
+        }
         showSplash();
         startUp();
     }
@@ -179,6 +261,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        Speaker.removeStartListener(speakerStarted);
+        Speaker.removeDoneListener(speakerDone);
         try {
             NetWatch.get(this).removeListener(netListener);
         } catch (Throwable ignored) {
@@ -376,6 +460,8 @@ public class MainActivity extends Activity {
         ApiTask.run(this, "status", null, new ApiTask.Ok() {
             @Override
             public void on(JSONObject s) {
+                // 先同步「显示队列」（高频叫号时按播报顺序显示）
+                syncCallQueue();
                 // 底部小字：IP / 主机名 / PIN
                 int port = s.optInt("http_port", 0);
                 org.json.JSONArray ips = s.optJSONArray("lan_ips");
@@ -387,15 +473,34 @@ public class MainActivity extends Activity {
                         .append("   PIN:").append(Pin.get(MainActivity.this).plain());
                 mainBottom.setText(bottom.toString());
                 if (mainOrg != null) {
-                    mainOrg.setText(s.optString("org_name", ""));
+                    // 显示系统里真正的设备组织名（锁屏「此设备由 XXX 管理」那个）
+                    String sysOrg = s.optString("org_name_system", "");
+                    String cfgOrg = s.optString("org_name", "");
+                    mainOrg.setText(sysOrg.length() > 0 ? sysOrg : cfgOrg);
                 }
 
                 // 主区域：最新一条
                 JSONObject call = s.optJSONObject("last_call");
+                // 高频叫号：屏幕显示「队首那条」，等语音播完（Speaker 回调）才出队换下一个
+                // 高频叫号时，屏幕显示的是「正在播的那一条」：
+                // 由 Speaker 的开播回调 showCallById() 负责，这里不抢。
+                if (speakingCallId > 0) {
+                    return;
+                }
                 JSONObject msg = s.optJSONObject("last_message");
-                if (mainSeven != null) {
+                if (mainSeven != null && speakingCallId <= 0) {
                     // 数码管固定 3 位，不足补 0：15 → 015、7 → 007
-                    mainSeven.setText(call == null ? "" : pad3(call.optString("number")));
+                    // （正在播报时不动，交给开播回调 renderCall，避免两个来源抢写）
+                    String shownNum = call == null ? "" : pad3(call.optString("number"));
+                    mainSeven.setText(shownNum);
+                    if (!shownNum.equals(lastShownNumber)) {
+                        lastShownNumber = shownNum;
+                        try {
+                            com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this)
+                                    .log("display", "屏幕显示学号 " + (shownNum.length() == 0 ? "—" : shownNum));
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
                 // 叫号时间（消息更新时显示消息时间）
                 if (mainCallTime != null) {
@@ -446,10 +551,57 @@ public class MainActivity extends Activity {
      * 想彻底禁止锁屏（连推电源键都不回锁屏），要靠设备所有者里的
      * {@code setKeyguardDisabled + setMaximumTimeToLock(0)}，见 docs/提权与设备保护.md。
      */
-    /** 叫号屏固定横屏：某些机型开机瞬间是竖的，会被系统「信箱化」成上一条 + 下边全黑。 */
+    /**
+     * 叫号屏固定横屏。
+     *
+     * <p>光靠 {@code sensorLandscape} 不够：设备本身竖着的时候，系统会把固定横屏的 App
+     * 「信箱化」成上面一条 + 下面全黑。所以还要把**系统方向**锁成横向——
+     * 这需要「修改系统设置」权限（`WRITE_SETTINGS`，设置里点一次即可，不需要提权）。
+     */
     private void forceLandscape() {
         try {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } catch (Throwable ignored) {
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!android.provider.Settings.System.canWrite(MainActivity.this)) {
+                        askWriteSettingsOnce();
+                        return;
+                    }
+                    android.provider.Settings.System.putInt(getContentResolver(),
+                            android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
+                    android.provider.Settings.System.putInt(getContentResolver(),
+                            android.provider.Settings.System.USER_ROTATION, 1);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "rotate-lock").start();
+    }
+
+    /** 只弹一次「修改系统设置」的授权页，别每次启动都跳。 */
+    private void askWriteSettingsOnce() {
+        try {
+            if (Cfg.get(this).bool("write_settings_asked")) {
+                return;
+            }
+            Cfg.get(this).update(java.util.Collections.<String, Object>singletonMap(
+                    "write_settings_asked", true));
+            Ui.run(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Ui.toast(MainActivity.this, "给一次「修改系统设置」权限，叫号屏才能锁横屏");
+                        startActivity(new Intent(
+                                android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                android.net.Uri.parse("package:" + getPackageName()))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
         } catch (Throwable ignored) {
         }
     }
@@ -528,6 +680,124 @@ public class MainActivity extends Activity {
             sb.append('0');
         }
         return sb.append(n).toString();
+    }
+
+    /**
+     * 把最近几次叫号同步到显示队列里。
+     *
+     * <p>第一次同步只「对齐游标 + 把最新那条放进队」，避免把历史记录一条条重放。
+     */
+    private void syncCallQueue() {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("limit", 10);
+        } catch (Exception ignored) {
+        }
+        ApiTask.run(this, "calls.list", p, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject res) {
+                org.json.JSONArray arr = res.optJSONArray("calls");
+                if (arr == null || arr.length() == 0) {
+                    return;
+                }
+                java.util.List<JSONObject> list = new java.util.ArrayList<JSONObject>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject c = arr.optJSONObject(i);
+                    if (c != null) {
+                        list.add(c);
+                    }
+                }
+                java.util.Collections.sort(list, new java.util.Comparator<JSONObject>() {
+                    @Override
+                    public int compare(JSONObject a, JSONObject b) {
+                        return Long.compare(a.optLong("id"), b.optLong("id"));
+                    }
+                });
+                boolean added = false;
+                synchronized (callQueue) {
+                    if (!queuePrimed) {
+                        queuePrimed = true;
+                        JSONObject newest = list.get(list.size() - 1);
+                        lastQueuedCallId = newest.optLong("id");
+                        callQueue.addLast(newest);
+                        added = true;
+                    } else {
+                        for (JSONObject c : list) {
+                            if (c.optLong("id") > lastQueuedCallId) {
+                                callQueue.addLast(c);
+                                lastQueuedCallId = c.optLong("id");
+                                added = true;
+                            }
+                        }
+                    }
+                }
+                if (added) {
+                    refreshMain();
+                }
+            }
+        });
+    }
+
+
+    /**
+     * 按记录 id 显示某一次叫号（开播时用）。
+     *
+     * <p>找不到就退回显示最新一条。
+     */
+    private void showCallById(final long id) {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("limit", 30);
+        } catch (Exception ignored) {
+        }
+        ApiTask.run(this, "calls.list", p, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject res) {
+                org.json.JSONArray arr = res.optJSONArray("calls");
+                if (arr == null) {
+                    return;
+                }
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject c = arr.optJSONObject(i);
+                    if (c != null && c.optLong("id") == id) {
+                        renderCall(c);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /** 把一条叫号记录画到屏幕上（数码管 + 叫号语 + 时间）。 */
+    private void renderCall(JSONObject call) {
+        if (call == null) {
+            return;
+        }
+        if (mainSeven != null) {
+            String shownNum = pad3(call.optString("number"));
+            mainSeven.setText(shownNum);
+            if (!shownNum.equals(lastShownNumber)) {
+                lastShownNumber = shownNum;
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this)
+                            .log("display", "屏幕显示学号 " + (shownNum.length() == 0 ? "-" : shownNum));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (mainCallTime != null) {
+            String ts = call.optString("ts");
+            if (ts.length() > 16) {
+                mainCallTime.setText("叫号 " + ts.substring(11, 16));
+            }
+        }
+        String phrase = call.optString("phrase");
+        if (phrase == null || phrase.length() == 0) {
+            phrase = Api.composePhrase(Cfg.get(MainActivity.this).str("phrase"),
+                    call.optString("number"), call.optString("name"),
+                    call.optString("teacher"), call.optString("note"));
+        }
+        setMainText(phrase, new String[]{call.optString("name"), call.optString("teacher")});
     }
 
     /** 白底主区域写一段文字，把 greenWords（姓名、老师名）放大并染绿。 */

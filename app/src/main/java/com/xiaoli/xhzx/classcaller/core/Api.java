@@ -272,7 +272,61 @@ public final class Api {
         o.put("today_count", store().callCountToday());
         o.put("roster_count", store().rosterCount());
         o.put("teacher", cfg().str("teacher"));
+        // 组织名称：优先用系统里那个（锁屏「此设备由 XXX 管理」），
+        // 读不到就用我们在设置页存的那份
         o.put("org_name", cfg().str("org_name"));
+        // 系统里真正的「设备组织名」（锁屏上「此设备由 XXX 管理」那个）
+        String sysOrg = "";
+        try {
+            android.app.admin.DevicePolicyManager dpm =
+                    (android.app.admin.DevicePolicyManager) ctx.getSystemService(
+                            Context.DEVICE_POLICY_SERVICE);
+            if (dpm != null) {
+                // getOrganizationName 需要传「拥有者组件」：本 App 自己不是 owner，
+                // 所以问系统要 owner 是谁（Dhizuku），再用它去查组织名。
+                // getDeviceOwnerComponentName() 是 API 29+，我们 minSdk 21，
+                // 所以用反射拿；拿不到就退回去用 Dhizuku 的管理员组件。
+                android.content.ComponentName owner = null;
+                try {
+                    java.lang.reflect.Method m1 =
+                            android.app.admin.DevicePolicyManager.class.getMethod(
+                                    "getDeviceOwnerComponentName");
+                    owner = (android.content.ComponentName) m1.invoke(dpm);
+                } catch (Throwable ignored) {
+                }
+                if (owner == null) {
+                    try {
+                        java.lang.reflect.Method m2 =
+                                android.app.admin.DevicePolicyManager.class.getMethod(
+                                        "getProfileOwnerComponentName");
+                        owner = (android.content.ComponentName) m2.invoke(dpm);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (owner == null) {
+                    // 反射拿不到（Android 16 上是隐藏 API），就用 Dhizuku 的固定组件名
+                    owner = new android.content.ComponentName("com.rosan.dhizuku",
+                            "com.rosan.dhizuku.server.DhizukuDAReceiver");
+                }
+                if (owner != null) {
+                    try {
+                        sysOrg = String.valueOf(dpm.getOrganizationName(owner));
+                    } catch (Throwable ignored) {
+                    }
+                    if (sysOrg == null || sysOrg.length() == 0) {
+                        // 反射拿的 owner 可能不对，用 Dhizuku 的固定组件再试一次
+                        try {
+                            sysOrg = String.valueOf(dpm.getOrganizationName(
+                                    new android.content.ComponentName("com.rosan.dhizuku",
+                                            "com.rosan.dhizuku.server.DhizukuDAReceiver")));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        o.put("org_name_system", sysOrg);
         JSONArray ips = new JSONArray();
         for (String ip : NetUtil.lanIps()) {
             ips.put(ip);
@@ -434,8 +488,9 @@ public final class Api {
             }
         }
         String phrase = composePhrase(cfg().str("phrase"), number, name, teacher, note);
-        store().callAdd(number, name, note, teacher, phrase);
-        Speaker.get(ctx).say(phrase, cfg().bool("prompt_enabled"));
+        JSONObject created = store().callAdd(number, name, note, teacher, phrase);
+        long callId = created == null ? 0 : created.optLong("id", 0);
+        Speaker.get(ctx).say(phrase, cfg().bool("prompt_enabled"), "call:" + callId);
         log("call", number + " " + name + (note.length() > 0 ? "（" + note + "）" : ""));
 
         JSONObject o = new JSONObject();
@@ -504,6 +559,18 @@ public final class Api {
         Map<String, Object> patchMap = Json.toMap(patch);
         Map<String, Object> updated = cfg().update(patchMap);
         log("settings.set", patch.toString());
+        // 改了「组织名称」就顺手同步到系统（锁屏上的「此设备由 XXX 管理」）
+        Object orgObj = patchMap.get("org_name");
+        if (orgObj != null && String.valueOf(orgObj).trim().length() > 0) {
+            try {
+                org.json.JSONObject opt = new org.json.JSONObject();
+                opt.put("org_name", String.valueOf(orgObj).trim());
+                com.xiaoli.xhzx.classcaller.priv.Priv.apply(ctx, opt);
+                log("org_name", "已同步到系统设备组织名：" + String.valueOf(orgObj).trim());
+            } catch (Throwable e) {
+                log("org_name", "同步系统组织名失败：" + e.getMessage());
+            }
+        }
         JSONObject o = new JSONObject();
         o.put("config", Json.of(updated));
         return o;

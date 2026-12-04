@@ -437,7 +437,31 @@ const P2P = (() => {
     }
   }
 
-  function rpc(cmd, payload) {
+
+  /**
+   * 带自动补授权的 rpc：主机重连后 peer 会重建，之前的 Pin 授权在主机侧归零，
+   * 这时除白名单命令外都会回 need_login —— 这里用存着的 PIN 自动补一次再重试，
+   * 用户就不会看到「点了没反应」。
+   */
+  async function rpc(cmd, payload) {
+    try {
+      return await rpcOnce(cmd, payload);
+    } catch (e) {
+      const pin = S.pin || savedPin();
+      if (e && e.code === "need_login" && pin && cmd !== "auth.login") {
+        try {
+          await rpcOnce("auth.login", { pin: pin });
+          S.authorized = true;
+          return await rpcOnce(cmd, payload);
+        } catch (e2) {
+          throw e2;
+        }
+      }
+      throw e;
+    }
+  }
+
+  function rpcOnce(cmd, payload) {
     return new Promise((resolve, reject) => {
       if (!S.dc || S.dc.readyState !== "open") { reject(new Error("P2P 未连接")); return; }
       const id = ++S.seq;
