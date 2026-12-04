@@ -62,7 +62,6 @@ public final class Protect {
             {"禁加用户", UserManager.DISALLOW_ADD_USER},
             {"禁删用户", UserManager.DISALLOW_REMOVE_USER},
             {"禁切换用户", UserManager.DISALLOW_USER_SWITCH},
-            {"禁调试", UserManager.DISALLOW_DEBUGGING_FEATURES},
             {"禁USB传文件", UserManager.DISALLOW_USB_FILE_TRANSFER},
             {"禁挂载U盘", UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA},
             {"禁热点", UserManager.DISALLOW_CONFIG_TETHERING},
@@ -188,6 +187,9 @@ public final class Protect {
         } catch (Exception ignored) {
         }
         boolean doRestrictions = opt.optBoolean("restrictions", true);
+        // 「禁 USB 调试」默认关闭：一开 adb 就断，连自己都没法排障。
+        // 专用设备部署时再手动打开（打开后要恢复，必须在本 App 里点「撤销全部限制」）。
+        boolean debugLock = opt.optBoolean("debugLock", false);
         boolean doStatusBar = opt.optBoolean("statusBar", true);
         boolean doKeyguard = opt.optBoolean("keyguard", true);
         boolean doKiosk = opt.optBoolean("kiosk", true);
@@ -214,6 +216,15 @@ public final class Protect {
                     } catch (Throwable e) {
                         failed.put(r[0] + "：" + e.getMessage());
                     }
+                }
+            }
+
+            if (debugLock) {
+                try {
+                    dpm.addUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES);
+                    done.put("禁USB调试", true);
+                } catch (Throwable e) {
+                    failed.put("禁USB调试：" + e.getMessage());
                 }
             }
 
@@ -300,6 +311,10 @@ public final class Protect {
                 } catch (Throwable e) {
                     errs.add(r[0] + "：" + e.getMessage());
                 }
+            }
+            try {
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES);
+            } catch (Throwable ignored) {
             }
             if (Build.VERSION.SDK_INT >= 23) {
                 try {

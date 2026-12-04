@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private TextView splashText;
     private TextView mainText;
     private SevenSegView mainSeven;
+    private TextView mainCallTime;
     private TextView mainBottom;
     private TextView netWarn;
     private TextView secondaryTitle;
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
         splashText = (TextView) findViewById(R.id.splash_text);
         mainText = (TextView) findViewById(R.id.main_text);
         mainSeven = (SevenSegView) findViewById(R.id.main_seven);
+        mainCallTime = (TextView) findViewById(R.id.main_call_time);
         mainBottom = (TextView) findViewById(R.id.main_bottom_line);
         netWarn = (TextView) findViewById(R.id.net_warn);
         secondaryTitle = (TextView) findViewById(R.id.secondary_title);
@@ -363,6 +365,18 @@ public class MainActivity extends Activity {
                 JSONObject msg = s.optJSONObject("last_message");
                 if (mainSeven != null) {
                     mainSeven.setText(call == null ? "" : call.optString("number"));
+                }
+                // 叫号时间（消息更新时显示消息时间）
+                if (mainCallTime != null) {
+                    String callTime = call == null ? "" : call.optString("ts");
+                    String msgTime = msg == null ? "" : msg.optString("ts");
+                    boolean showMsg = msg != null && msgTime.compareTo(callTime) >= 0;
+                    String use = showMsg ? msgTime : callTime;
+                    if (use.length() > 16) {
+                        mainCallTime.setText((showMsg ? "消息 " : "叫号 ") + use.substring(11, 16));
+                    } else {
+                        mainCallTime.setText("");
+                    }
                 }
                 String callTs = call == null ? "" : call.optString("ts");
                 String msgTs = msg == null ? "" : msg.optString("ts");

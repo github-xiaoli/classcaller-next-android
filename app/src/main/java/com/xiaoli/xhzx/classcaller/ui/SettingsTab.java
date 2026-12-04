@@ -649,6 +649,8 @@ public class SettingsTab {
             opt.put("kiosk", privKiosk.isChecked());
             opt.put("volumeLock", privVolumeLock.isChecked());
             opt.put("airplaneOff", false);
+            android.widget.CheckBox dl = (android.widget.CheckBox) root.findViewById(R.id.priv_debug_lock);
+            opt.put("debugLock", dl != null && dl.isChecked());
         } catch (Exception ignored) {
         }
         JSONObject cfgPatch = new JSONObject();

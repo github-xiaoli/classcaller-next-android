@@ -182,6 +182,10 @@ public final class Priv {
     public static void requestDhizuku(final Context ctx, final Runnable done) {
         try {
             if (!dhizukuAvailable(ctx)) {
+                // 连不上就把原因直接告诉用户（最常见的是包可见性/没装/没激活）
+                android.widget.Toast.makeText(ctx,
+                        "连不上 Dhizuku：" + (dhizukuError.length() > 0 ? dhizukuError : "未安装或未激活"),
+                        android.widget.Toast.LENGTH_LONG).show();
                 if (done != null) {
                     done.run();
                 }

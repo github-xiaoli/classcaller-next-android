@@ -1,5 +1,16 @@
 # 更新记录
 
+## v0.2.1
+
+- **新增「叫号时间」显示**：主界面右上角显示 `叫号 18:36`（发消息时显示 `消息 18:36`）。
+- **修**：Android 11+ 包可见性导致「Dhizuku 授权」点了没反应
+  （`Unknown authority com.rosan.dhizuku.server.provider`）——清单里补了 `<queries>`。
+- **改**：「禁 USB 调试」从默认限制里拿掉，改成设置页里的可选项（默认不勾）。
+  打开它 adb 就会掉线，恢复只能在本 App 点「撤销全部限制」——这个坑已写进
+  `docs/提权与设备保护.md`。
+- **实测**：真机上通过 Dhizuku 拿到设备所有者并成功下发限制（`dpm list-owners` 显示
+  `admin=com.rosan.dhizuku/.server.DhizukuDAReceiver,DeviceOwner`）。
+
 ## v0.2.0（界面重做 + 真机验证）
 
 **界面（按需求重做成「极简」）**
