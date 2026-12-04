@@ -1,0 +1,691 @@
+package com.xiaoli.xhzx.classcaller.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.util.Base64;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import com.xiaoli.xhzx.classcaller.Core;
+import com.xiaoli.xhzx.classcaller.R;
+import com.xiaoli.xhzx.classcaller.core.Cfg;
+import com.xiaoli.xhzx.classcaller.core.Identity;
+import com.xiaoli.xhzx.classcaller.core.NetUtil;
+import com.xiaoli.xhzx.classcaller.core.Pin;
+import com.xiaoli.xhzx.classcaller.priv.Priv;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/** 设置页：个性化（叫号语音）+ 网络设置 + 设备保护（提权）。 */
+public class SettingsTab {
+
+    private static final int REQ_AUDIO = 3002;
+
+    private final Activity a;
+    private final View root;
+
+    private final EditText phrase;
+    private final TextView phrasePreview;
+    private final EditText playCount;
+    private final EditText ttsRate;
+    private final Spinner dup;
+    private final Spinner engine;
+    private final Spinner voice;
+    private final CheckBox promptEnabled;
+    private final Spinner promptSound;
+    private final TextView soundName;
+    private final CheckBox volumeEnabled;
+    private final EditText volume;
+
+    private final TextView netLan;
+    private final TextView netPin;
+    private final TextView netCode;
+    private final TextView netHostname;
+    private final EditText netSignal;
+    private final EditText netRemoteUrl;
+    private final EditText netPort;
+    private final EditText netHostnameEdit;
+    private final CheckBox netPinRequired;
+    private final CheckBox netP2p;
+    private final CheckBox netAutostart;
+
+    private final TextView privState;
+    private final CheckBox privKiosk;
+    private final CheckBox privVolumeLock;
+    private final TextView privDetail;
+    private final TextView aboutVersion;
+
+    private final List<String> voiceIds = new ArrayList<String>();
+    private boolean loading;
+
+    public SettingsTab(Activity a) {
+        this.a = a;
+        root = LayoutInflater.from(a).inflate(R.layout.tab_settings, null, false);
+
+        phrase = (EditText) root.findViewById(R.id.set_phrase);
+        phrasePreview = (TextView) root.findViewById(R.id.set_phrase_preview);
+        playCount = (EditText) root.findViewById(R.id.set_play_count);
+        ttsRate = (EditText) root.findViewById(R.id.set_tts_rate);
+        dup = (Spinner) root.findViewById(R.id.set_dup);
+        engine = (Spinner) root.findViewById(R.id.set_engine);
+        voice = (Spinner) root.findViewById(R.id.set_voice);
+        promptEnabled = (CheckBox) root.findViewById(R.id.set_prompt_enabled);
+        promptSound = (Spinner) root.findViewById(R.id.set_prompt_sound);
+        soundName = (TextView) root.findViewById(R.id.set_sound_name);
+        volumeEnabled = (CheckBox) root.findViewById(R.id.set_volume_enabled);
+        volume = (EditText) root.findViewById(R.id.set_volume);
+
+        netLan = (TextView) root.findViewById(R.id.net_lan);
+        netPin = (TextView) root.findViewById(R.id.net_pin);
+        netCode = (TextView) root.findViewById(R.id.net_code);
+        netHostname = (TextView) root.findViewById(R.id.net_hostname);
+        netSignal = (EditText) root.findViewById(R.id.net_signal);
+        netRemoteUrl = (EditText) root.findViewById(R.id.net_remote_url);
+        netPort = (EditText) root.findViewById(R.id.net_port);
+        netHostnameEdit = (EditText) root.findViewById(R.id.net_hostname_edit);
+        netPinRequired = (CheckBox) root.findViewById(R.id.net_pin_required);
+        netP2p = (CheckBox) root.findViewById(R.id.net_p2p);
+        netAutostart = (CheckBox) root.findViewById(R.id.net_autostart);
+
+        privState = (TextView) root.findViewById(R.id.priv_state);
+        privKiosk = (CheckBox) root.findViewById(R.id.priv_kiosk);
+        privVolumeLock = (CheckBox) root.findViewById(R.id.priv_volume_lock);
+        privDetail = (TextView) root.findViewById(R.id.priv_detail);
+        aboutVersion = (TextView) root.findViewById(R.id.about_version);
+
+        // 下拉框内容
+        List<String> dupOpts = new ArrayList<String>();
+        dupOpts.add("不提醒");
+        dupOpts.add("5 分钟内算重复（推荐）");
+        dupOpts.add("10 分钟内算重复");
+        dupOpts.add("30 分钟内算重复");
+        dup.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, dupOpts));
+
+        List<String> engines = new ArrayList<String>();
+        engines.add("自动（推荐）：有网用在线自然语音，没网用系统语音");
+        engines.add("在线自然语音（微软晓晓，需联网）");
+        engines.add("只用系统语音（离线）");
+        engine.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, engines));
+
+        List<String> sounds = new ArrayList<String>();
+        sounds.add("系统「叮」声");
+        sounds.add("不播放");
+        sounds.add("自定义音频");
+        promptSound.setAdapter(new ArrayAdapter<String>(a,
+                android.R.layout.simple_spinner_dropdown_item, sounds));
+
+        phrase.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int st, int c, int af) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int st, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                updatePreview();
+            }
+        });
+
+        ((Button) root.findViewById(R.id.set_save_personal)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        savePersonal();
+                    }
+                });
+        ((Button) root.findViewById(R.id.set_sound_upload)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickAudio();
+                    }
+                });
+        ((Button) root.findViewById(R.id.net_save)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveNetwork();
+            }
+        });
+        ((Button) root.findViewById(R.id.net_reclaim)).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                netHostname.setText("主机名：申领中…");
+                ApiTask.run(a, "device.reclaim", null, new ApiTask.Ok() {
+                    @Override
+                    public void on(JSONObject data) {
+                        netHostname.setText("主机名：" + data.optString("hostname")
+                                + (data.optBoolean("claimed") ? "（已登记）"
+                                : "（未登记：" + data.optString("error") + "）"));
+                        netHostnameEdit.setText(data.optString("hostname"));
+                        Ui.toast(a, data.optBoolean("claimed") ? "主机名已申领" : "申领失败");
+                    }
+                });
+            }
+        });
+        ((Button) root.findViewById(R.id.net_regen_pin)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Ui.confirm(a, "换一个 PIN", "换完后已登录的手机要重新输 PIN，继续吗？",
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        ApiTask.run(a, "pin.regen", null, new ApiTask.Ok() {
+                                            @Override
+                                            public void on(JSONObject data) {
+                                                String p = data.optString("pin");
+                                                netPin.setText("PIN：" + p);
+                                                Ui.toast(a, "新 PIN：" + p);
+                                            }
+                                        });
+                                    }
+                                });
+                    }
+                });
+        ((Button) root.findViewById(R.id.priv_apply)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        applyProtection();
+                    }
+                });
+        ((Button) root.findViewById(R.id.priv_clear)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        clearProtection();
+                    }
+                });
+        ((Button) root.findViewById(R.id.priv_home)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).openHomeSettings();
+                        }
+                    }
+                });
+        ((Button) root.findViewById(R.id.priv_dhizuku)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        requestDhizuku();
+                    }
+                });
+    }
+
+    public View view() {
+        return root;
+    }
+
+    // ---------------------------------------------------------------- 载入
+    public void refresh() {
+        ApiTask.run(a, "settings.get", null, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject data) {
+                loading = true;
+                JSONObject cfg = data.optJSONObject("config");
+                if (cfg == null) {
+                    cfg = new JSONObject();
+                }
+                phrase.setText(cfg.optString("phrase"));
+                playCount.setText(String.valueOf(cfg.optInt("play_count", 1)));
+                ttsRate.setText(String.valueOf(cfg.optInt("tts_rate", 0)));
+                int dm = cfg.optInt("duplicate_minutes", 5);
+                dup.setSelection(dm == 0 ? 0 : (dm == 10 ? 2 : (dm == 30 ? 3 : 1)));
+                String eng = cfg.optString("tts_engine", "auto");
+                engine.setSelection("edge".equals(eng) ? 1 : ("system".equals(eng) ? 2 : 0));
+                promptEnabled.setChecked(cfg.optBoolean("prompt_enabled", true));
+                String ps = cfg.optString("prompt_sound", "beep");
+                promptSound.setSelection("none".equals(ps) ? 1 : ("custom".equals(ps) ? 2 : 0));
+                String sf = cfg.optString("sound_file");
+                soundName.setText(sf == null || sf.length() == 0
+                        ? "未选择自定义音频（支持 wav / mp3 / ogg / m4a）"
+                        : "当前自定义音频：" + sf);
+                volumeEnabled.setChecked(cfg.optBoolean("volume_enabled", false));
+                volume.setText(String.valueOf(cfg.optInt("volume", 100)));
+
+                // 发音人列表
+                voiceIds.clear();
+                List<String> names = new ArrayList<String>();
+                JSONArray vs = data.optJSONArray("voices");
+                if (vs != null) {
+                    for (int i = 0; i < vs.length(); i++) {
+                        JSONObject v = vs.optJSONObject(i);
+                        if (v == null) {
+                            continue;
+                        }
+                        voiceIds.add(v.optString("id"));
+                        names.add(v.optString("name"));
+                    }
+                }
+                if (names.isEmpty()) {
+                    names.add("（没有可用发音人）");
+                }
+                voice.setAdapter(new ArrayAdapter<String>(a,
+                        android.R.layout.simple_spinner_dropdown_item, names));
+                String cur = cfg.optString("tts_voice");
+                int sel = 0;
+                for (int i = 0; i < voiceIds.size(); i++) {
+                    if (voiceIds.get(i).equals(cur)) {
+                        sel = i;
+                        break;
+                    }
+                }
+                voice.setSelection(sel);
+
+                netSignal.setText(cfg.optString("signal_url"));
+                netRemoteUrl.setText(cfg.optString("remote_url"));
+                netPort.setText(String.valueOf(cfg.optInt("port", 8848)));
+                netHostnameEdit.setText(Identity.hostname(a));
+                netPinRequired.setChecked(cfg.optBoolean("pin_required_lan", true));
+                netP2p.setChecked(cfg.optBoolean("p2p_enabled", true));
+                netAutostart.setChecked(cfg.optBoolean("autostart", true));
+
+                StringBuilder sb = new StringBuilder("局域网地址：");
+                List<String> ips = NetUtil.lanIps();
+                if (ips.isEmpty()) {
+                    sb.append("没有检测到（可能没连 WiFi）");
+                } else {
+                    int port = com.xiaoli.xhzx.classcaller.http.LocalHttp.port();
+                    for (String ip : ips) {
+                        sb.append("\n  http://").append(ip).append(':').append(port).append('/');
+                    }
+                }
+                netLan.setText(sb.toString());
+                netPin.setText("PIN：" + Pin.get(a).plain());
+                netCode.setText("设备识别码：" + Identity.machineCode(a));
+                netHostname.setText("主机名：" + Identity.hostname(a)
+                        + (cfg.optBoolean("device_registered") ? "（云端已登记）" : "（云端未登记）"));
+                aboutVersion.setText("版本 " + Core.VERSION_NAME + " · Android "
+                        + android.os.Build.VERSION.RELEASE + "（API "
+                        + android.os.Build.VERSION.SDK_INT + "）");
+                privKiosk.setChecked(cfg.optBoolean("kiosk_enabled", false));
+                privVolumeLock.setChecked(cfg.optBoolean("volume_enabled", false));
+                loading = false;
+                updatePreview();
+            }
+        });
+    }
+
+    private void updatePreview() {
+        try {
+            String tpl = phrase.getText() == null ? "" : phrase.getText().toString();
+            if (tpl.length() == 0) {
+                tpl = "请%number%号%name%到%teacher%办公室%note%";
+            }
+            String teacher = Cfg.get(a).str("teacher");
+            if (teacher == null || teacher.length() == 0) {
+                teacher = "王老师";
+            }
+            String text = tpl.replace("%number%", "12").replace("%name%", "张三")
+                    .replace("%note%", "，带上作业").replace("%teacher%", teacher);
+            phrasePreview.setText("预览：" + text);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------------- 保存
+    private String engineValue() {
+        int p = engine.getSelectedItemPosition();
+        return p == 1 ? "edge" : (p == 2 ? "system" : "auto");
+    }
+
+    private String promptSoundValue() {
+        int p = promptSound.getSelectedItemPosition();
+        return p == 1 ? "none" : (p == 2 ? "custom" : "beep");
+    }
+
+    private int dupValue() {
+        int p = dup.getSelectedItemPosition();
+        return p == 0 ? 0 : (p == 2 ? 10 : (p == 3 ? 30 : 5));
+    }
+
+    private void savePersonal() {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("phrase", phrase.getText() == null ? "" : phrase.getText().toString());
+            p.put("play_count", parseInt(playCount.getText() == null ? "1"
+                    : playCount.getText().toString(), 1));
+            p.put("tts_rate", parseInt(ttsRate.getText() == null ? "0"
+                    : ttsRate.getText().toString(), 0));
+            p.put("duplicate_minutes", dupValue());
+            p.put("tts_engine", engineValue());
+            int vi = voice.getSelectedItemPosition();
+            if (vi >= 0 && vi < voiceIds.size()) {
+                p.put("tts_voice", voiceIds.get(vi));
+            }
+            p.put("prompt_enabled", promptEnabled.isChecked());
+            p.put("prompt_sound", promptSoundValue());
+            p.put("volume_enabled", volumeEnabled.isChecked());
+            p.put("volume", parseInt(volume.getText() == null ? "100"
+                    : volume.getText().toString(), 100));
+        } catch (Exception ignored) {
+        }
+        ApiTask.run(a, "settings.set", p, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject data) {
+                Ui.toast(a, "个性化设置已保存");
+                refresh();
+            }
+        }, new ApiTask.Err() {
+            @Override
+            public void on(String code, String message) {
+                Ui.toast(a, "保存失败：" + message);
+            }
+        });
+    }
+
+    private void saveNetwork() {
+        String host = Identity.normalizeHostname(netHostnameEdit.getText() == null ? ""
+                : netHostnameEdit.getText().toString());
+        if (!Identity.validHostname(host)) {
+            Ui.toast(a, "主机名要 4~24 位小写字母/数字/连字符");
+            return;
+        }
+        JSONObject p = new JSONObject();
+        try {
+            p.put("signal_url", netSignal.getText() == null ? "" : netSignal.getText().toString().trim());
+            p.put("remote_url", netRemoteUrl.getText() == null ? ""
+                    : netRemoteUrl.getText().toString().trim());
+            p.put("port", parseInt(netPort.getText() == null ? "8848"
+                    : netPort.getText().toString(), 8848));
+            p.put("hostname", host);
+            p.put("pin_required_lan", netPinRequired.isChecked());
+            p.put("p2p_enabled", netP2p.isChecked());
+            p.put("autostart", netAutostart.isChecked());
+        } catch (Exception ignored) {
+        }
+        ApiTask.run(a, "settings.set", p, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject data) {
+                Identity.invalidateCache();
+                Ui.toast(a, "已保存，正在重启网络服务…");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Core.restartServices(a);
+                        Ui.run(new Runnable() {
+                            @Override
+                            public void run() {
+                                refresh();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        }, new ApiTask.Err() {
+            @Override
+            public void on(String code, String message) {
+                Ui.toast(a, "保存失败：" + message);
+            }
+        });
+    }
+
+    private static int parseInt(String s, int def) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    // ------------------------------------------------------------ 自定义提示音
+    private void pickAudio() {
+        try {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.setType("audio/*");
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            a.startActivityForResult(Intent.createChooser(i, "选择提示音"), REQ_AUDIO);
+        } catch (Exception e) {
+            Ui.toast(a, "打不开文件选择器：" + e.getMessage());
+        }
+    }
+
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_AUDIO || resultCode != Activity.RESULT_OK || data == null) {
+            return;
+        }
+        final Uri uri = data.getData();
+        if (uri == null) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    InputStream in = a.getContentResolver().openInputStream(uri);
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                    in.close();
+                    byte[] raw = bos.toByteArray();
+                    String name = "custom-" + System.currentTimeMillis()
+                            + guessExt(a.getContentResolver().getType(uri));
+                    JSONObject p = new JSONObject();
+                    p.put("name", name);
+                    p.put("data", Base64.encodeToString(raw, Base64.NO_WRAP));
+                    ApiTask.run(a, "sound.upload", p, new ApiTask.Ok() {
+                        @Override
+                        public void on(JSONObject d) {
+                            Ui.toast(a, "提示音已上传并启用");
+                            refresh();
+                        }
+                    });
+                } catch (final Exception e) {
+                    Ui.run(new Runnable() {
+                        @Override
+                        public void run() {
+                            Ui.toast(a, "上传失败：" + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private static String guessExt(String mime) {
+        if (mime == null) {
+            return ".mp3";
+        }
+        if (mime.contains("wav") || mime.contains("x-wav")) {
+            return ".wav";
+        }
+        if (mime.contains("ogg")) {
+            return ".ogg";
+        }
+        if (mime.contains("mp4") || mime.contains("m4a")) {
+            return ".m4a";
+        }
+        return ".mp3";
+    }
+
+    // ---------------------------------------------------------------- 提权
+    public void refreshPriv() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final JSONObject st = Priv.stateJson(a);
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        String kind = st.optString("kind");
+                        String label;
+                        if ("device_owner".equals(kind)) {
+                            label = "已获得设备所有者权限（本机是 device owner）";
+                        } else if ("dhizuku".equals(kind)) {
+                            label = "已通过 Dhizuku 获得设备所有者权限";
+                        } else {
+                            label = "未提权：只能做普通应用能做的事（叫号/监控/局域网都正常）";
+                        }
+                        privState.setText(label);
+                        StringBuilder sb = new StringBuilder();
+                        JSONObject protect = st.optJSONObject("protect");
+                        if (protect != null) {
+                            sb.append("已生效的限制：");
+                            JSONObject rs = protect.optJSONObject("restrictions");
+                            int n = 0;
+                            if (rs != null) {
+                                java.util.Iterator<String> it = rs.keys();
+                                while (it.hasNext()) {
+                                    String k = it.next();
+                                    if (rs.optBoolean(k)) {
+                                        if (n > 0) {
+                                            sb.append("、");
+                                        }
+                                        sb.append(k);
+                                        n++;
+                                    }
+                                }
+                            }
+                            if (n == 0) {
+                                sb.append("（还没应用）");
+                            }
+                            sb.append("\n锁定任务白名单：")
+                                    .append(protect.optString("lockTaskPackages", ""));
+                        }
+                        String help = st.optString("help");
+                        if (help != null && help.length() > 0) {
+                            sb.append("\n").append(help);
+                        }
+                        privDetail.setText(sb.toString());
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void applyProtection() {
+        JSONObject opt = new JSONObject();
+        try {
+            opt.put("restrictions", true);
+            opt.put("statusBar", privKiosk.isChecked());
+            opt.put("keyguard", privKiosk.isChecked());
+            opt.put("kiosk", privKiosk.isChecked());
+            opt.put("volumeLock", privVolumeLock.isChecked());
+            opt.put("airplaneOff", false);
+        } catch (Exception ignored) {
+        }
+        JSONObject cfgPatch = new JSONObject();
+        try {
+            cfgPatch.put("kiosk_enabled", privKiosk.isChecked());
+            cfgPatch.put("volume_enabled", privVolumeLock.isChecked());
+        } catch (Exception ignored) {
+        }
+        ApiTask.fire(a, "settings.set", cfgPatch, null);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final JSONObject r = Priv.apply(a, opt);
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (r.optBoolean("ok")) {
+                            Ui.toast(a, "保护已应用");
+                            try {
+                                if (privKiosk.isChecked() && android.os.Build.VERSION.SDK_INT >= 21
+                                        && !"none".equals(Priv.kind(a))) {
+                                    ((MainActivity) a).startLockTask();
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        } else {
+                            String err = r.optString("error");
+                            new AlertDialog.Builder(a)
+                                    .setTitle("提权不可用")
+                                    .setMessage(err == null || err.length() == 0
+                                            ? "没有设备所有者权限，无法应用这些限制。" : err)
+                                    .setPositiveButton("知道了", null)
+                                    .show();
+                        }
+                        refreshPriv();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void clearProtection() {
+        Ui.confirm(a, "撤销限制", "撤销后会恢复成普通手机（可改音量、可装应用等）。继续？",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                final JSONObject r = Priv.clear(a);
+                                Ui.run(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        Ui.toast(a, r.optBoolean("ok") ? "限制已撤销"
+                                                : ("撤销失败：" + r.optString("error")));
+                                        try {
+                                            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                                                ((MainActivity) a).stopLockTask();
+                                            }
+                                        } catch (Throwable ignored) {
+                                        }
+                                        refreshPriv();
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                });
+    }
+
+    private void requestDhizuku() {
+        Ui.run(new Runnable() {
+            @Override
+            public void run() {
+                new AlertDialog.Builder(a)
+                        .setTitle("通过 Dhizuku 提权")
+                        .setMessage("步骤：\n"
+                                + "1) 手机上安装 Dhizuku 并按它的说明把它激活为「设备所有者」"
+                                + "（支持 Android 6.0 以上）；\n"
+                                + "2) 回到这里点「确定」，Dhizuku 会弹出授权框，允许本应用使用它的设备所有者权限；\n"
+                                + "3) 授权后「立即应用保护」就能生效。\n\n"
+                                + "如果你不想装 Dhizuku，也可以把本机直接设为设备所有者：\n"
+                                + "adb shell dpm set-device-owner "
+                                + "com.xiaoli.xhzx.classcaller/.priv.CcAdmin")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("去授权", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                Priv.requestDhizuku(a, new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        refreshPriv();
+                                    }
+                                });
+                            }
+                        })
+                        .show();
+            }
+        });
+    }
+}

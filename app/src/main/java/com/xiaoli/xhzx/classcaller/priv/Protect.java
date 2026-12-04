@@ -1,0 +1,360 @@
+package com.xiaoli.xhzx.classcaller.priv;
+
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.Build;
+import android.os.UserManager;
+import android.provider.Settings;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 提权保护的**实际执行体**。
+ *
+ * <p>这个类有两个宿主：
+ * <ul>
+ *   <li>本 App 自己是设备所有者时，直接在本进程跑；</li>
+ *   <li>走 Dhizuku 时，由 {@link CcUserService} 在 Dhizuku 的设备所有者进程里跑
+ *       （所以这里只能用 {@link Context} + 系统 API，不能碰本 App 的资源与单例）。</li>
+ * </ul>
+ *
+ * <h3>能禁什么、不能禁什么（实测结论，别被厂商宣传骗）</h3>
+ * <table>
+ *   <tr><th>能力</th><th>做法</th><th>最低版本</th></tr>
+ *   <tr><td>锁音量（用户改不了）</td><td>{@code DISALLOW_ADJUST_VOLUME} + 自身设置媒体音量</td>
+ *       <td>Android 6.0（限制项本身更早，但生效从 6.0 起稳）</td></tr>
+ *   <tr><td>禁改 WiFi / 移动数据 / 飞行模式</td>
+ *       <td>{@code DISALLOW_CONFIG_WIFI}、{@code DISALLOW_CONFIG_MOBILE_NETWORKS}、
+ *           {@code DISALLOW_AIRPLANE_MODE}、{@code DISALLOW_CHANGE_WIFI_STATE}</td>
+ *       <td>5.0 起（后两项为 12/13 起）</td></tr>
+ *   <tr><td>禁装/卸应用、禁恢复出厂、禁安全模式、禁多用户</td><td>对应 {@code DISALLOW_*} 限制项</td>
+ *       <td>5.0</td></tr>
+ *   <tr><td>屏蔽状态栏下拉、锁屏</td><td>{@code setStatusBarDisabled}、{@code setKeyguardDisabled}</td>
+ *       <td>6.0</td></tr>
+ *   <tr><td>屏蔽 Home/最近任务/通知/**电源长按菜单**</td>
+ *       <td>锁定任务模式（Kiosk）+ {@code LOCK_TASK_FEATURE_NONE}</td>
+ *       <td>9.0（8.0 只能部分）</td></tr>
+ * </table>
+ *
+ * <p><b>做不到的</b>：物理长按电源键 8~10 秒的硬件强制重启、拔电池、拔 SIM 卡、
+ * 关掉路由器。这些不是软件权限能挡的，别对用户承诺。
+ */
+public final class Protect {
+
+    /** 需要禁掉的用户限制项（键=常量名，值=实际字符串）。 */
+    private static final String[][] RESTRICTIONS = new String[][]{
+            {"锁音量", UserManager.DISALLOW_ADJUST_VOLUME},
+            {"禁改WiFi", UserManager.DISALLOW_CONFIG_WIFI},
+            {"禁开关WiFi", UserManager.DISALLOW_CHANGE_WIFI_STATE},
+            {"禁改移动网络", UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS},
+            {"禁飞行模式", UserManager.DISALLOW_AIRPLANE_MODE},
+            {"禁重置网络", UserManager.DISALLOW_NETWORK_RESET},
+            {"禁恢复出厂", UserManager.DISALLOW_FACTORY_RESET},
+            {"禁安全模式", UserManager.DISALLOW_SAFE_BOOT},
+            {"禁装应用", UserManager.DISALLOW_INSTALL_APPS},
+            {"禁装未知来源", UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES},
+            {"禁卸载应用", UserManager.DISALLOW_UNINSTALL_APPS},
+            {"禁加用户", UserManager.DISALLOW_ADD_USER},
+            {"禁删用户", UserManager.DISALLOW_REMOVE_USER},
+            {"禁切换用户", UserManager.DISALLOW_USER_SWITCH},
+            {"禁调试", UserManager.DISALLOW_DEBUGGING_FEATURES},
+            {"禁USB传文件", UserManager.DISALLOW_USB_FILE_TRANSFER},
+            {"禁挂载U盘", UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA},
+            {"禁热点", UserManager.DISALLOW_CONFIG_TETHERING},
+            {"禁改时间", UserManager.DISALLOW_CONFIG_DATE_TIME},
+            {"禁改息屏时间", UserManager.DISALLOW_CONFIG_SCREEN_TIMEOUT},
+            {"禁改蓝牙", UserManager.DISALLOW_CONFIG_BLUETOOTH},
+            {"禁蓝牙", UserManager.DISALLOW_BLUETOOTH},
+            {"禁改定位", UserManager.DISALLOW_CONFIG_LOCATION},
+            {"禁共享定位", UserManager.DISALLOW_SHARE_LOCATION},
+            {"禁短信", UserManager.DISALLOW_SMS},
+            {"禁拨号", UserManager.DISALLOW_OUTGOING_CALLS},
+            {"禁弹窗", UserManager.DISALLOW_CREATE_WINDOWS},
+            {"禁应用管理", UserManager.DISALLOW_APPS_CONTROL},
+            {"禁麦克风开关", UserManager.DISALLOW_MICROPHONE_TOGGLE},
+            {"禁摄像头开关", UserManager.DISALLOW_CAMERA_TOGGLE},
+    };
+
+    private Protect() {
+    }
+
+    // ================================================================== 状态
+    public static String stateJson(Context ctx) {
+        JSONObject out = new JSONObject();
+        try {
+            DevicePolicyManager dpm = dpm(ctx);
+            if (dpm == null) {
+                out.put("ok", false);
+                out.put("error", "系统没有 DevicePolicyManager");
+                return out.toString();
+            }
+            String self = ctx.getPackageName();
+            boolean isDo = dpm.isDeviceOwnerApp(self);
+            ComponentName admin = findAdmin(dpm);
+            out.put("ok", true);
+            out.put("sdk", Build.VERSION.SDK_INT);
+            out.put("deviceOwner", isDo);
+            out.put("admin", admin == null ? "" : admin.flattenToShortString());
+            out.put("ownerPackage", admin == null ? "" : admin.getPackageName());
+            out.put("active", isDo || admin != null);
+            JSONObject rs = new JSONObject();
+            for (String[] r : RESTRICTIONS) {
+                boolean has = false;
+                try {
+                    has = dpm.getUserRestrictions(admin).getBoolean(r[1], false);
+                } catch (Throwable ignored) {
+                }
+                rs.put(r[0], has);
+            }
+            out.put("restrictions", rs);
+            out.put("statusBarDisabled", Build.VERSION.SDK_INT >= 23 && safeStatusBar(dpm, admin));
+            out.put("keyguardDisabled", Build.VERSION.SDK_INT >= 23 && safeKeyguard(dpm, admin));
+            out.put("lockTaskPackages", join(dpm, admin));
+            out.put("lockTaskFeatures", Build.VERSION.SDK_INT >= 28 ? safeFeatures(dpm, admin) : -1);
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(e.getMessage()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean safeStatusBar(DevicePolicyManager dpm, ComponentName admin) {
+        try {
+            Object o = DevicePolicyManager.class.getMethod("isStatusBarDisabled")
+                    .invoke(dpm);
+            return Boolean.TRUE.equals(o);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean safeKeyguard(DevicePolicyManager dpm, ComponentName admin) {
+        try {
+            String info = dpm.getDeviceOwnerLockScreenInfo() == null ? "" : "x";
+            return info.length() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static int safeFeatures(DevicePolicyManager dpm, ComponentName admin) {
+        try {
+            return dpm.getLockTaskFeatures(admin);
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static String join(DevicePolicyManager dpm, ComponentName admin) {
+        try {
+            String[] pkgs = dpm.getLockTaskPackages(admin);
+            if (pkgs == null) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String p : pkgs) {
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(p);
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    // ================================================================== 启用
+    /**
+     * 应用保护项。
+     *
+     * @param optionsJson 形如
+     *                    {@code {"restrictions":true,"statusBar":true,"keyguard":true,
+     *                    "kiosk":true,"volumeLock":true,"airplaneOff":false}}
+     * @return 结果 JSON（含每一项的成功/失败原因）
+     */
+    public static String apply(Context ctx, String optionsJson) {
+        JSONObject opt = new JSONObject();
+        try {
+            opt = new JSONObject(optionsJson == null ? "{}" : optionsJson);
+        } catch (Exception ignored) {
+        }
+        boolean doRestrictions = opt.optBoolean("restrictions", true);
+        boolean doStatusBar = opt.optBoolean("statusBar", true);
+        boolean doKeyguard = opt.optBoolean("keyguard", true);
+        boolean doKiosk = opt.optBoolean("kiosk", true);
+        boolean volumeLock = opt.optBoolean("volumeLock", true);
+        boolean airplaneOff = opt.optBoolean("airplaneOff", false);
+
+        JSONObject out = new JSONObject();
+        JSONObject done = new JSONObject();
+        JSONArray failed = new JSONArray();
+        try {
+            DevicePolicyManager dpm = dpm(ctx);
+            ComponentName admin = dpm == null ? null : findAdmin(dpm);
+            if (dpm == null || admin == null) {
+                out.put("ok", false);
+                out.put("error", "没有设备所有者权限（既不是 device owner，也没有通过 Dhizuku 授权）");
+                return out.toString();
+            }
+
+            if (doRestrictions) {
+                for (String[] r : RESTRICTIONS) {
+                    try {
+                        dpm.addUserRestriction(admin, r[1]);
+                        done.put(r[0], true);
+                    } catch (Throwable e) {
+                        failed.put(r[0] + "：" + e.getMessage());
+                    }
+                }
+            }
+
+            if (volumeLock) {
+                try {
+                    dpm.setMasterVolumeMuted(admin, false);
+                    done.put("取消静音", true);
+                } catch (Throwable e) {
+                    failed.put("取消静音：" + e.getMessage());
+                }
+            }
+
+            if (doStatusBar && Build.VERSION.SDK_INT >= 23) {
+                try {
+                    dpm.setStatusBarDisabled(admin, true);
+                    done.put("禁用状态栏", true);
+                } catch (Throwable e) {
+                    failed.put("禁用状态栏：" + e.getMessage());
+                }
+            }
+            if (doKeyguard && Build.VERSION.SDK_INT >= 23) {
+                try {
+                    dpm.setKeyguardDisabled(admin, true);
+                    done.put("禁用锁屏", true);
+                } catch (Throwable e) {
+                    failed.put("禁用锁屏：" + e.getMessage());
+                }
+            }
+            if (doKiosk) {
+                try {
+                    dpm.setLockTaskPackages(admin, new String[]{ctx.getPackageName()});
+                    done.put("锁定任务白名单", true);
+                } catch (Throwable e) {
+                    failed.put("锁定任务白名单：" + e.getMessage());
+                }
+                if (Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        // NONE = 连 Home/最近任务/通知/长按电源的全局菜单一起屏蔽
+                        dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+                        done.put("屏蔽Home与电源菜单", true);
+                    } catch (Throwable e) {
+                        failed.put("屏蔽Home与电源菜单：" + e.getMessage());
+                    }
+                }
+            }
+            if (airplaneOff) {
+                try {
+                    dpm.setGlobalSetting(admin, Settings.Global.AIRPLANE_MODE_ON, "0");
+                    done.put("关闭飞行模式", true);
+                } catch (Throwable e) {
+                    failed.put("关闭飞行模式：" + e.getMessage());
+                }
+            }
+            out.put("ok", true);
+            out.put("done", done);
+            out.put("failed", failed);
+            out.put("sdk", Build.VERSION.SDK_INT);
+            out.put("admin", admin.flattenToShortString());
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(e.getMessage()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    // ================================================================== 撤销
+    public static String clear(Context ctx) {
+        JSONObject out = new JSONObject();
+        try {
+            DevicePolicyManager dpm = dpm(ctx);
+            ComponentName admin = dpm == null ? null : findAdmin(dpm);
+            if (dpm == null || admin == null) {
+                out.put("ok", false);
+                out.put("error", "没有设备所有者权限");
+                return out.toString();
+            }
+            List<String> errs = new ArrayList<String>();
+            for (String[] r : RESTRICTIONS) {
+                try {
+                    dpm.clearUserRestriction(admin, r[1]);
+                } catch (Throwable e) {
+                    errs.add(r[0] + "：" + e.getMessage());
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 23) {
+                try {
+                    dpm.setStatusBarDisabled(admin, false);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    dpm.setKeyguardDisabled(admin, false);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                dpm.setLockTaskPackages(admin, new String[]{});
+            } catch (Throwable ignored) {
+            }
+            out.put("ok", true);
+            out.put("failed", new JSONArray(errs));
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(e.getMessage()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    // ================================================================== 工具
+    static DevicePolicyManager dpm(Context ctx) {
+        try {
+            return (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 找「设备所有者」的那个 admin 组件（本 App 或是 Dhizuku 的），DO 接口都要它当参数。 */
+    static ComponentName findAdmin(DevicePolicyManager dpm) {
+        try {
+            List<ComponentName> admins = dpm.getActiveAdmins();
+            if (admins == null) {
+                return null;
+            }
+            for (ComponentName c : admins) {
+                if (dpm.isDeviceOwnerApp(c.getPackageName())) {
+                    return c;
+                }
+            }
+            for (ComponentName c : admins) {
+                if (dpm.isProfileOwnerApp(c.getPackageName())) {
+                    return c;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+}

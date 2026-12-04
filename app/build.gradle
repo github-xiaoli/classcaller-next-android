@@ -1,0 +1,83 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.xiaoli.xhzx.classcaller'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.xiaoli.xhzx.classcaller"
+        // 需求：最低不大于安卓 9，越低越好 → 定在 Android 5.0（API 21）
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+        resConfigs "zh", "en"
+    }
+
+    signingConfigs {
+        // 需求：签名用安卓测试签（debug keystore），可直接安装、可覆盖升级
+        release {
+            storeFile file("$rootDir/keystore/test-release.jks")
+            storePassword "android"
+            keyAlias "classcaller"
+            keyPassword "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+        encoding = 'UTF-8'
+    }
+
+    // 源码里有大量中文（提示语、日志、注释），必须显式指定 UTF-8，
+    // 否则在中文 Windows 上 javac 会按 GBK 解码，装到手机上全是乱码。
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    packagingOptions {
+        jniLibs {
+            // WebRTC 的 .so 只需要 arm/arm64/x86_64：x86 老模拟器用不到，去掉省体积
+            excludes += ['lib/x86/libjingle_peerconnection_so.so']
+        }
+    }
+
+    androidResources {
+        noCompress 'html', 'js', 'css'
+    }
+}
+
+dependencies {
+    // WebRTC（含 DataChannel 与音频设备模块）；minSdk 21
+    implementation 'io.github.webrtc-sdk:android:125.6422.07'
+    // WebSocket 信令客户端（API 21 可用）
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+    // Dhizuku 客户端（设备所有者代理）。
+    //
+    // 官方只在 jitpack 上发了 aar，而那个 aar 的元数据写着 minCompileSdk=36；
+    // 我们为了兼容低版本安卓把 compileSdk 钉在 34，直接引 aar 会被 AGP 拦下来。
+    // 这个库实际上只有客户端的 Java/AIDL 类、没有任何资源，所以把 classes.jar
+    // 单独放进 app/libs 直接当 jar 用（见 app/libs/README.md）。
+    implementation files('libs/dhizuku-api-2.8.0.jar')
+}

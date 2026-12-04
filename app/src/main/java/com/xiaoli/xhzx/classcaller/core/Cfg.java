@@ -1,0 +1,305 @@
+package com.xiaoli.xhzx.classcaller.core;
+
+import android.content.Context;
+import android.util.Log;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 配置：一个 known-keys 的 JSON 文件（filesDir/config.json）。
+ *
+ * <p>键名、默认值、取值范围刻意与原项目 v3 的 {@code core/config.py} 一一对应，
+ * 这样浏览器端页面（{@code settings.get / settings.set}）不用改一行代码。
+ */
+public final class Cfg {
+
+    private static final String TAG = "Cfg";
+    private static final String FILE = "config.json";
+
+    /** 与 v3 对齐的默认值（顺序即界面上的顺序）。 */
+    private static Map<String, Object> defaults() {
+        Map<String, Object> d = new LinkedHashMap<String, Object>();
+        // ---------- 叫号 ----------
+        d.put("phrase", "请%number%号%name%到%teacher%办公室%note%");
+        d.put("play_count", 1);
+        d.put("duplicate_minutes", 5);
+        d.put("prompt_enabled", true);
+        d.put("prompt_sound", "beep");          // beep | none | custom
+        d.put("sound_file", "");                // 自定义提示音（App 私有目录里的文件名）
+        d.put("volume_enabled", false);
+        d.put("volume", 100);
+        d.put("tts_engine", "auto");            // auto | edge | system
+        d.put("tts_voice", "");                 // 系统 TTS 的发音人（"名/语言" 形式）
+        d.put("tts_rate", 0);
+        d.put("teacher", "");
+        // ---------- 内网服务 ----------
+        d.put("host", "0.0.0.0");
+        d.put("port", 8848);
+        d.put("autostart", true);
+        d.put("pin_required_lan", true);
+        // ---------- 监控 ----------
+        d.put("monitor_quality", "standard");
+        d.put("gesture", "zoom_scroll");
+        d.put("remote_touch", "auto");
+        // ---------- P2P ----------
+        d.put("hostname", "");
+        d.put("device_name", "");
+        d.put("device_code", "");
+        d.put("device_registered", false);
+        d.put("signal_url", "wss://signal.xhzx.qzz.io");
+        d.put("remote_url", "https://classcaller.pages.dev");
+        d.put("p2p_enabled", true);
+        // ---------- 监控（摄像头） ----------
+        d.put("camera_index", 0);
+        d.put("camera_quality", "standard");
+        d.put("camera_fps", 10);
+        d.put("mic_enabled", true);
+        d.put("talk_enabled", true);
+        // ---------- 提权（安卓特有） ----------
+        d.put("kiosk_enabled", false);
+        return d;
+    }
+
+    private static final Map<String, Integer> MAXLEN = new LinkedHashMap<String, Integer>();
+
+    static {
+        MAXLEN.put("phrase", 400);
+        MAXLEN.put("teacher", 20);
+        MAXLEN.put("host", 64);
+        MAXLEN.put("tts_voice", 64);
+        MAXLEN.put("hostname", 24);
+        MAXLEN.put("device_name", 40);
+        MAXLEN.put("device_code", 24);
+        MAXLEN.put("signal_url", 200);
+        MAXLEN.put("remote_url", 200);
+        MAXLEN.put("sound_file", 200);
+    }
+
+    private final File file;
+    private final Map<String, Object> data;
+    private final Object lock = new Object();
+
+    private static Cfg instance;
+
+    public static synchronized Cfg get(Context ctx) {
+        if (instance == null) {
+            instance = new Cfg(ctx.getApplicationContext());
+        }
+        return instance;
+    }
+
+    public static Cfg get() {
+        return instance;
+    }
+
+    private Cfg(Context ctx) {
+        this.file = new File(ctx.getFilesDir(), FILE);
+        this.data = defaults();
+        load();
+    }
+
+    // ------------------------------------------------------------------ IO
+    private void load() {
+        FileInputStream in = null;
+        try {
+            if (!file.exists()) {
+                save();
+                return;
+            }
+            in = new FileInputStream(file);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            JSONObject obj = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+            Map<String, Object> defs = defaults();
+            for (String k : defs.keySet()) {
+                if (obj.has(k)) {
+                    data.put(k, coerce(k, obj.opt(k)));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "配置文件读不出来，用默认值", e);
+        } finally {
+            close(in);
+        }
+    }
+
+    public void save() {
+        synchronized (lock) {
+            FileOutputStream out = null;
+            try {
+                JSONObject obj = new JSONObject();
+                for (Map.Entry<String, Object> e : data.entrySet()) {
+                    obj.put(e.getKey(), e.getValue());
+                }
+                File tmp = new File(file.getParentFile(), FILE + ".tmp");
+                out = new FileOutputStream(tmp);
+                out.write(obj.toString(2).getBytes("UTF-8"));
+                out.flush();
+                out.close();
+                out = null;
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(file);
+            } catch (Exception e) {
+                Log.w(TAG, "配置保存失败", e);
+            } finally {
+                close(out);
+            }
+        }
+    }
+
+    private static void close(java.io.Closeable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 把前端传来的值收敛到默认值的类型上（与 Python 版 _coerce 等价）。 */
+    private static Object coerce(String key, Object value) {
+        Map<String, Object> defs = defaults();
+        Object def = defs.get(key);
+        try {
+            if (def instanceof Boolean) {
+                if (value instanceof String) {
+                    String s = ((String) value).trim().toLowerCase();
+                    return s.equals("1") || s.equals("true") || s.equals("yes") || s.equals("on");
+                }
+                return Boolean.valueOf(String.valueOf(value));
+            }
+            if (def instanceof Integer) {
+                int iv = value instanceof Number ? ((Number) value).intValue()
+                        : Integer.parseInt(String.valueOf(value).trim());
+                int lo = 0;
+                int hi = 100;
+                if ("port".equals(key)) {
+                    lo = 1;
+                    hi = 65535;
+                } else if ("play_count".equals(key)) {
+                    lo = 1;
+                    hi = 10;
+                } else if ("duplicate_minutes".equals(key)) {
+                    lo = 0;
+                    hi = 1440;
+                } else if ("tts_rate".equals(key)) {
+                    lo = -50;
+                    hi = 50;
+                } else if ("camera_fps".equals(key)) {
+                    lo = 1;
+                    hi = 30;
+                } else if ("camera_index".equals(key)) {
+                    lo = 0;
+                    hi = 9;
+                }
+                if (iv < lo) {
+                    iv = lo;
+                }
+                if (iv > hi) {
+                    iv = hi;
+                }
+                return Integer.valueOf(iv);
+            }
+            if (def instanceof String) {
+                String s = value == null ? "" : String.valueOf(value);
+                Integer max = MAXLEN.get(key);
+                int m = max == null ? 200 : max.intValue();
+                return s.length() > m ? s.substring(0, m) : s;
+            }
+        } catch (Exception e) {
+            return def;
+        }
+        return value;
+    }
+
+    // ------------------------------------------------------------- access
+    public Object get(String key) {
+        synchronized (lock) {
+            Object v = data.get(key);
+            if (v == null) {
+                return defaults().get(key);
+            }
+            return v;
+        }
+    }
+
+    public String str(String key) {
+        Object v = get(key);
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    public int num(String key) {
+        Object v = get(key);
+        if (v instanceof Number) {
+            return ((Number) v).intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public boolean bool(String key) {
+        Object v = get(key);
+        if (v instanceof Boolean) {
+            return ((Boolean) v).booleanValue();
+        }
+        return "true".equalsIgnoreCase(String.valueOf(v));
+    }
+
+    /** 深拷贝一份，供 status/settings.get 直接返回。 */
+    public Map<String, Object> asMap() {
+        synchronized (lock) {
+            return new LinkedHashMap<String, Object>(data);
+        }
+    }
+
+    public JSONObject asJson() {
+        JSONObject o = new JSONObject();
+        try {
+            for (Map.Entry<String, Object> e : asMap().entrySet()) {
+                o.put(e.getKey(), e.getValue());
+            }
+        } catch (JSONException ignored) {
+        }
+        return o;
+    }
+
+    /** 只写入已知键，返回最新配置。 */
+    public Map<String, Object> update(Map<?, ?> patch) {
+        if (patch == null) {
+            return asMap();
+        }
+        Map<String, Object> defs = defaults();
+        synchronized (lock) {
+            for (Map.Entry<?, ?> e : patch.entrySet()) {
+                String k = String.valueOf(e.getKey());
+                if (defs.containsKey(k)) {
+                    data.put(k, coerce(k, e.getValue()));
+                }
+            }
+        }
+        save();
+        return asMap();
+    }
+
+    public static List<String> keys() {
+        return new ArrayList<String>(Arrays.asList(defaults().keySet().toArray(new String[0])));
+    }
+}

@@ -1,0 +1,56 @@
+班级叫号器 · 安卓版（Class Caller Next · Android）
+Copyright (C) 2026 xiaoli
+
+本程序是自由软件：你可以依据自由软件基金会（Free Software Foundation, Inc.）
+发布的 GNU 通用公共许可证第 3 版，或（由你选择）任何更高版本的条款，
+再分发和/或修改本程序。
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+本程序分发时希望它有用，但不提供任何担保；甚至不提供适销性或特定用途的
+默示担保。详见 GNU 通用公共许可证。
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+
+许可证全文见同目录 LICENSE 文件（GNU 官方原文，未经修改），
+或 <https://www.gnu.org/licenses/gpl-3.0.txt>。
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+---
+
+## 本项目的来源与派生关系
+
+本项目是 **班级叫号器（Class Caller）** 的安卓移植版，派生自：
+
+- 上游：<https://github.com/github-xiaoli/class-call-system>（分支：`测试`，版本 v3.1.0）
+- 上游作者与版权人：xiaoli，Copyright (C) 2026，许可证 GPL-3.0-or-later
+
+按 GPL-3.0 的要求，本派生作品同样以 **GPL-3.0-or-later** 发布，完整源代码即为本仓库。
+
+### 复用/派生的部分
+
+1. **前端页面**（`app/src/main/assets/web`）：由上游 `v3/templates` + `v3/static`
+   渲染而来（`tools/build_web.py`），只改动了 `static/config.js` 一行
+   （`CC_REMOTE = false`）以及新增 `static/local.css`（隐藏未迁移入口）。
+   这样局域网浏览器看到的界面与上游完全一致。
+2. **协议与命令契约**：`{cmd, payload}` 命令表、WebRTC 数据通道消息格式、
+   信令服务器握手协议，均与上游 v3 保持一致（为了直接复用已部署的
+   `signal.xhzx.qzz.io` 与 `classcaller.pages.dev`）。
+3. **叫号语模板、PIN 安全模型、语音播报排队策略**等业务规则沿用上游设计。
+
+### 第三方组件
+
+| 组件 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| io.github.webrtc-sdk:android | 125.6422.07 | BSD-3-Clause（WebRTC） | WebRTC / DataChannel / 音频设备 |
+| com.squareup.okhttp3:okhttp | 3.12.13 | Apache-2.0 | WebSocket 信令、HTTPS |
+| Dhizuku-API（见 `app/libs/README.md`） | 2.8.0 | GPL-3.0 | 借用 Dhizuku 的设备所有者权限 |
+| ISRG Root X1 证书（`res/raw/isrgrootx1.pem`） | — | 公共根证书（Let's Encrypt） | 低版本安卓的 TLS 信任锚 |
+
+WebRTC 的 `.so` 由 `io.github.webrtc-sdk` 预编译提供，未做修改。

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  低版本安卓（5.0~7.0）的系统证书库里没有 ISRG Root X1，
+  而 Let's Encrypt / Cloudflare 现在都挂在 ISRG Root X1 下，
+  于是 HTTPS/WSS 会直接报「证书不受信任」。
+  这里把 ISRG Root X1 作为额外信任锚打包进 App（res/raw/isrgrootx1.pem），
+  只在 App 内部生效，不影响系统其它应用。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrgrootx1" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

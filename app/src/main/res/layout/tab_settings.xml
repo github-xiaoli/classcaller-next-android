@@ -1,0 +1,481 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <!-- ============================ 个性化 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="个性化：叫号语音" />
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="叫号语模板" />
+            <EditText
+                android:id="@+id/set_phrase"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:gravity="top"
+                android:inputType="textMultiLine"
+                android:minLines="2"
+                android:padding="10dp"
+                android:textSize="14sp" />
+            <TextView style="@style/Hint" android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="占位符：%number% 学号 · %name% 姓名 · %note% 备注 · %teacher% 老师名称" />
+            <TextView
+                android:id="@+id/set_phrase_preview"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/brand" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="播放次数" />
+                    <EditText
+                        android:id="@+id/set_play_count"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_card"
+                        android:inputType="number"
+                        android:paddingLeft="10dp"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="语速（-50~50）" />
+                    <EditText
+                        android:id="@+id/set_tts_rate"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_card"
+                        android:inputType="numberSigned"
+                        android:paddingLeft="10dp"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1.2"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="重复提醒" />
+                    <Spinner
+                        android:id="@+id/set_dup"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="语音引擎" />
+            <Spinner
+                android:id="@+id/set_engine"
+                android:layout_width="match_parent"
+                android:layout_height="42dp" />
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="发音人" />
+            <Spinner
+                android:id="@+id/set_voice"
+                android:layout_width="match_parent"
+                android:layout_height="42dp" />
+
+            <CheckBox
+                android:id="@+id/set_prompt_enabled"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="叫号前播放提示音"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="提示音" />
+                    <Spinner
+                        android:id="@+id/set_prompt_sound"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/set_sound_upload"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginLeft="8dp"
+                    android:layout_marginTop="18dp"
+                    android:layout_weight="1"
+                    android:text="选自定义音频" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/set_sound_name"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="未选择自定义音频" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/set_volume_enabled"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="叫号时切换系统音量"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/set_volume"
+                    android:layout_width="70dp"
+                    android:layout_height="42dp"
+                    android:background="@drawable/bg_card"
+                    android:inputType="number"
+                    android:paddingLeft="10dp"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/set_save_personal"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:text="保存个性化设置" />
+        </LinearLayout>
+
+        <!-- ============================ 网络 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="网络设置" />
+
+            <TextView
+                android:id="@+id/net_lan"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="局域网地址：—" />
+
+            <TextView
+                android:id="@+id/net_pin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="PIN：—"
+                android:textColor="@color/brand"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/net_code"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="设备识别码：—" />
+
+            <TextView
+                android:id="@+id/net_hostname"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="主机名：—" />
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="信令服务" />
+            <EditText
+                android:id="@+id/net_signal"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_card"
+                android:inputType="textUri"
+                android:paddingLeft="10dp"
+                android:textSize="13sp" />
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="校外访问页地址" />
+            <EditText
+                android:id="@+id/net_remote_url"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_card"
+                android:inputType="textUri"
+                android:paddingLeft="10dp"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="局域网端口" />
+                    <EditText
+                        android:id="@+id/net_port"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_card"
+                        android:inputType="number"
+                        android:paddingLeft="10dp"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1.4"
+                    android:orientation="vertical">
+                    <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="主机名（4~24 位小写字母/数字/-）" />
+                    <EditText
+                        android:id="@+id/net_hostname_edit"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_card"
+                        android:inputType="text"
+                        android:paddingLeft="10dp"
+                        android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/net_pin_required"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="局域网访问需要 PIN"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/net_p2p"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="启用 P2P 直连（校外手机用主机名 + PIN 接入）"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/net_autostart"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="开机自动启动服务"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/net_reclaim"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:text="重新申领主机名" />
+
+                <Button
+                    android:id="@+id/net_regen_pin"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:text="换一个 PIN" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/net_save"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:text="保存网络设置并重启服务" />
+        </LinearLayout>
+
+        <!-- ============================ 提权 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="设备保护（提权）" />
+
+            <TextView
+                android:id="@+id/priv_state"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="正在检查…" />
+
+            <CheckBox
+                android:id="@+id/priv_kiosk"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="锁定为专用设备（Kiosk：屏蔽状态栏/Home/最近任务/长按电源菜单）"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/priv_volume_lock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="锁定音量（用户改不了音量键）"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/priv_apply"
+                    style="@style/BtnPrimary"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:text="立即应用保护" />
+
+                <Button
+                    android:id="@+id/priv_clear"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:text="撤销全部限制" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/priv_home"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:text="设为主屏幕应用" />
+
+                <Button
+                    android:id="@+id/priv_dhizuku"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:text="Dhizuku 授权" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/priv_detail"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="系统限制说明：设备所有者能禁掉音量键、WiFi/移动数据/飞行模式的开关、装应用、恢复出厂、安全模式、状态栏与电源菜单；但物理长按电源键 8~10 秒硬重启、拔电池、拔 SIM、关路由器这些，任何软件都挡不住。" />
+        </LinearLayout>
+
+        <!-- ============================ 关于 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="关于" />
+
+            <TextView
+                android:id="@+id/about_version"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="版本 —" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="本程序是「班级叫号器」的安卓移植版：手机作为 WebRTC 主机，浏览器打开原项目的网页即可远程叫号、发消息、看教室。数据全部留在本机，信令服务器只转发 SDP/ICE。" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="许可证：GPL-3.0-or-later（与上游项目一致）" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="24dp" />
+    </LinearLayout>
+</ScrollView>

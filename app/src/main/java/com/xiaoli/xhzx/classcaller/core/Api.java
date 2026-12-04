@@ -1,0 +1,740 @@
+package com.xiaoli.xhzx.classcaller.core;
+
+import android.content.Context;
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 命令层：整台软件的业务动作都在这里。
+ *
+ * <p>和原项目一样，**HTTP 路由和 WebRTC 数据通道都只是外壳**：它们把
+ * {@code {cmd, payload}} 交给 {@link #dispatch}，拿回一个 JSONObject。
+ * 这样浏览器（局域网 HTTP）和浏览器（校外 P2P）走的是同一套逻辑。
+ */
+public final class Api {
+
+    private static final String TAG = "Api";
+
+    /** 只允许在手机本机做的命令（改 PIN、重启、开机自启等）。 */
+    private static final java.util.Set<String> LOCAL_ONLY = new java.util.HashSet<String>();
+
+    static {
+        LOCAL_ONLY.add("pin.set");
+        LOCAL_ONLY.add("pin.regen");
+        LOCAL_ONLY.add("pin.unblock");
+        LOCAL_ONLY.add("app.restart");
+        LOCAL_ONLY.add("app.autostart");
+        LOCAL_ONLY.add("priv.state");
+        LOCAL_ONLY.add("priv.apply");
+    }
+
+    private final Context ctx;
+
+    public Api(Context ctx) {
+        this.ctx = ctx.getApplicationContext();
+    }
+
+    private Cfg cfg() {
+        return Cfg.get(ctx);
+    }
+
+    private Store store() {
+        return Store.get(ctx);
+    }
+
+    private void log(String kind, String detail) {
+        store().log(kind, detail);
+    }
+
+    // ==================================================================== 分发
+    public JSONObject dispatch(String cmd, JSONObject payload, boolean local) {
+        String c = cmd == null ? "" : cmd;
+        JSONObject p = payload == null ? new JSONObject() : payload;
+        if (LOCAL_ONLY.contains(c) && !local) {
+            throw new ApiError("这个操作只能在教室手机本机上做", "local_only", 403);
+        }
+        try {
+            if ("status".equals(c)) {
+                return status(local);
+            }
+            if ("roster.list".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("roster", store().rosterList());
+                return o;
+            }
+            if ("roster.add".equals(c)) {
+                return rosterAdd(p);
+            }
+            if ("roster.delete".equals(c)) {
+                store().rosterDelete(need(p, "number"));
+                return count("count", store().rosterCount());
+            }
+            if ("roster.clear".equals(c)) {
+                store().rosterClear();
+                log("roster.clear", "清空名条");
+                return count("count", 0);
+            }
+            if ("roster.import".equals(c)) {
+                return rosterImport(p);
+            }
+            if ("roster.preview".equals(c)) {
+                return rosterPreview(p);
+            }
+            if ("call".equals(c)) {
+                return call(p);
+            }
+            if ("calls.list".equals(c)) {
+                int limit = p.optInt("limit", 300);
+                if (limit <= 0) {
+                    limit = 300;
+                }
+                JSONObject o = new JSONObject();
+                o.put("calls", store().callList(limit));
+                o.put("total", store().callCount());
+                return o;
+            }
+            if ("calls.clear".equals(c)) {
+                store().callClear();
+                log("calls.clear", "清空叫号记录");
+                return count("total", 0);
+            }
+            if ("message.send".equals(c)) {
+                return sendMessage(p);
+            }
+            if ("settings.get".equals(c)) {
+                return settingsGet(local);
+            }
+            if ("settings.set".equals(c)) {
+                return settingsSet(p, local);
+            }
+            if ("pin.status".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("pin", local ? Pin.get(ctx).plain() : JSONObject.NULL);
+                o.put("updated", Pin.get(ctx).updated());
+                o.put("locked", Pin.get(ctx).lockedFor());
+                o.put("blocked", Pin.get(ctx).blocked());
+                return o;
+            }
+            if ("pin.set".equals(c)) {
+                String pin = Pin.get(ctx).setPin(need(p, "pin"));
+                log("pin.set", "PIN 已更新");
+                return one("pin", pin);
+            }
+            if ("pin.regen".equals(c)) {
+                String pin = Pin.get(ctx).regenerate();
+                log("pin.regen", "PIN 已重置");
+                return one("pin", pin);
+            }
+            if ("pin.unblock".equals(c)) {
+                JSONObject st = Pin.get(ctx).unblock(true);
+                log("pin.unblock", "已重新开启外部访问，并换发新 PIN");
+                return st;
+            }
+            if ("auth.login".equals(c)) {
+                return authLogin(p);
+            }
+            if ("cameras.list".equals(c)) {
+                return camerasList();
+            }
+            if ("camera.set".equals(c)) {
+                return cameraSet(p);
+            }
+            if ("camera.snapshot".equals(c)) {
+                return cameraSnapshot();
+            }
+            if ("camera.selftest".equals(c)) {
+                return cameraSelftest();
+            }
+            if ("screen.size".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("w", 0);
+                o.put("h", 0);
+                o.put("quality", cfg().str("monitor_quality"));
+                o.put("unsupported", true);
+                o.put("note", "安卓版没有迁移「屏幕抓屏」，看教室请用班级监控（摄像头）");
+                return o;
+            }
+            if ("screen.snapshot".equals(c)) {
+                throw new ApiError("安卓版没有迁移「屏幕抓屏」；看教室请打开 /monitor（班级监控）",
+                        "unsupported", 400);
+            }
+            if ("screen.set".equals(c)) {
+                return one("config", Json.of(cfg().update(kv("monitor_quality",
+                        p.optString("quality", "standard")))));
+            }
+            if ("logs.list".equals(c)) {
+                int limit = p.optInt("limit", 300);
+                JSONObject o = new JSONObject();
+                o.put("logs", store().logList(limit <= 0 ? 300 : limit));
+                return o;
+            }
+            if ("logs.clear".equals(c)) {
+                store().logClear();
+                return one("ok", true);
+            }
+            if ("p2p.status".equals(c)) {
+                return com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).statusJson();
+            }
+            if ("p2p.start".equals(c)) {
+                cfg().update(kv("p2p_enabled", true));
+                com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).start();
+                JSONObject o = new JSONObject();
+                o.put("config", cfg().asJson());
+                o.put("status", com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).statusJson());
+                return o;
+            }
+            if ("p2p.stop".equals(c)) {
+                cfg().update(kv("p2p_enabled", false));
+                com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).stop();
+                JSONObject o = new JSONObject();
+                o.put("config", cfg().asJson());
+                o.put("status", com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).statusJson());
+                return o;
+            }
+            if ("device.self".equals(c)) {
+                return Identity.reclaim(ctx);
+            }
+            if ("device.reclaim".equals(c)) {
+                return Identity.reclaim(ctx);
+            }
+            if ("sound.upload".equals(c)) {
+                return soundUpload(p);
+            }
+            if ("app.autostart".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("enabled", cfg().bool("autostart"));
+                o.put("path", "开机自启由「主屏幕应用 + 设备所有者」保证，不写注册表/计划任务");
+                if (p.has("enable")) {
+                    cfg().update(kv("autostart", p.optBoolean("enable")));
+                    o.put("enabled", p.optBoolean("enable"));
+                }
+                return o;
+            }
+            if ("app.restart".equals(c)) {
+                com.xiaoli.xhzx.classcaller.Core.restartServices(ctx);
+                return one("ok", true);
+            }
+            if ("update.state".equals(c) || "update.check".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("version", com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
+                o.put("phase", "idle");
+                o.put("detail", "安卓版通过安装新 APK 升级（不迁移在线升级功能）");
+                o.put("latest", JSONObject.NULL);
+                return o;
+            }
+            if (c.startsWith("update.")) {
+                throw new ApiError("安卓版没有迁移在线升级，请直接安装新版 APK", "unsupported", 400);
+            }
+            if (c.startsWith("fs.") || c.equals("input") || c.equals("input.combo")) {
+                throw new ApiError("安卓版没有迁移文件传输 / 远程控制", "unsupported", 400);
+            }
+            if (c.startsWith("device.")) {
+                return deviceAdmin(c, p);
+            }
+            if (c.startsWith("admin.")) {
+                return admin(c, p);
+            }
+            if (c.equals("priv.state") || c.equals("priv.apply")) {
+                return com.xiaoli.xhzx.classcaller.priv.Priv.stateJson(ctx);
+            }
+            throw new ApiError("没有这个命令：" + c, "unknown_command", 404);
+        } catch (ApiError e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw new ApiError(String.valueOf(e.getMessage()), "bad_request", 400);
+        } catch (Exception e) {
+            Log.w(TAG, "命令 " + c + " 执行失败", e);
+            throw new ApiError(e.getClass().getSimpleName() + ": " + e.getMessage(), "internal", 500);
+        }
+    }
+
+    // ================================================================== status
+    private JSONObject status(boolean local) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("call_count", store().callCount());
+        o.put("today_count", store().callCountToday());
+        o.put("roster_count", store().rosterCount());
+        o.put("teacher", cfg().str("teacher"));
+        JSONArray ips = new JSONArray();
+        for (String ip : NetUtil.lanIps()) {
+            ips.put(ip);
+        }
+        o.put("lan_ips", ips);
+        o.put("port", cfg().num("port"));
+        o.put("hostname", Identity.hostname(ctx));
+        o.put("device_name", Identity.deviceName(ctx));
+        o.put("device_code", Identity.machineCode(ctx));
+        o.put("p2p_enabled", cfg().bool("p2p_enabled"));
+        o.put("signal_url", cfg().str("signal_url"));
+        o.put("remote_url", cfg().str("remote_url"));
+        o.put("pin_required", cfg().bool("pin_required_lan"));
+        o.put("pin_blocked", Pin.get(ctx).blocked());
+        o.put("device_registered", cfg().bool("device_registered"));
+        o.put("local", local);
+        o.put("app", "android");
+        o.put("version", com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
+        o.put("http_port", com.xiaoli.xhzx.classcaller.http.LocalHttp.port());
+        return o;
+    }
+
+    // ================================================================== roster
+    private JSONObject rosterAdd(JSONObject p) throws Exception {
+        String number = need(p, "number");
+        String name = need(p, "name");
+        if (number.length() > 20 || name.length() > 30) {
+            throw new ApiError("学号或姓名太长");
+        }
+        store().rosterUpsert(number, name);
+        log("roster.add", number + " " + name);
+        JSONObject o = new JSONObject();
+        o.put("number", number);
+        o.put("name", name);
+        o.put("count", store().rosterCount());
+        return o;
+    }
+
+    private JSONObject rosterImport(JSONObject p) throws Exception {
+        String text = p.optString("text", "");
+        List<List<String>> rows = Csv.parse(text);
+        if (rows.isEmpty()) {
+            throw new ApiError("文件里没有读到数据");
+        }
+        boolean hasHeader = p.optBoolean("has_header", true);
+        List<List<String>> body = rows;
+        if (hasHeader && rows.size() > 1) {
+            body = rows.subList(1, rows.size());
+        }
+        int ncol = p.optInt("number_col", 0);
+        int mcol = p.optInt("name_col", 1);
+        String mode = p.optString("mode", "append");
+        List<String[]> pairs = new ArrayList<String[]>();
+        for (List<String> row : body) {
+            if (Math.max(ncol, mcol) >= row.size()) {
+                continue;
+            }
+            pairs.add(new String[]{row.get(ncol), row.get(mcol)});
+        }
+        if (pairs.isEmpty()) {
+            throw new ApiError("按选择的列没有读到有效名条");
+        }
+        int n = store().rosterBulk(pairs, "replace".equals(mode));
+        log("roster.import", mode + "：" + n + " 条");
+        JSONObject o = new JSONObject();
+        o.put("imported", n);
+        o.put("count", store().rosterCount());
+        JSONArray cols = new JSONArray();
+        for (String c : rows.get(0).subList(0, Math.min(12, rows.get(0).size()))) {
+            cols.put(c);
+        }
+        o.put("columns", cols);
+        return o;
+    }
+
+    private JSONObject rosterPreview(JSONObject p) throws Exception {
+        List<List<String>> rows = Csv.parse(p.optString("text", ""));
+        if (rows.isEmpty()) {
+            throw new ApiError("文件里没有读到数据");
+        }
+        boolean hasHeader = p.optBoolean("has_header", true);
+        JSONArray cols = new JSONArray();
+        List<List<String>> body;
+        if (hasHeader && rows.size() > 1) {
+            List<String> head = rows.get(0);
+            for (int i = 0; i < Math.min(12, head.size()); i++) {
+                String h = head.get(i) == null ? "" : head.get(i).trim();
+                cols.put(h.length() == 0 ? ("第" + (i + 1) + "列") : h);
+            }
+            body = rows.subList(1, rows.size());
+        } else {
+            for (int i = 0; i < Math.min(12, rows.get(0).size()); i++) {
+                cols.put("第" + (i + 1) + "列");
+            }
+            body = rows;
+        }
+        JSONArray outRows = new JSONArray();
+        for (int i = 0; i < Math.min(12, body.size()); i++) {
+            JSONArray r = new JSONArray();
+            for (String c : body.get(i)) {
+                r.put(c);
+            }
+            outRows.put(r);
+        }
+        JSONObject o = new JSONObject();
+        o.put("columns", cols);
+        o.put("rows", outRows);
+        o.put("total_rows", body.size());
+        o.put("has_header", hasHeader);
+        return o;
+    }
+
+    // ==================================================================== call
+    private JSONObject call(JSONObject p) throws Exception {
+        Map<String, Object> c = cfg().asMap();
+        String number = need(p, "number");
+        String name = p.optString("name", "").trim();
+        if (name.length() == 0) {
+            String hit = store().rosterFind(number);
+            name = hit == null ? "" : hit;
+        }
+        if (name.length() == 0) {
+            throw new ApiError("名条里没有 " + number + " 号，请先添加学生或直接填写姓名");
+        }
+        String note = trim(p.optString("note", ""), 60);
+        String teacher = p.optString("teacher", "");
+        if (teacher == null || teacher.trim().length() == 0) {
+            teacher = String.valueOf(c.get("teacher") == null ? "" : c.get("teacher"));
+        }
+        teacher = teacher.trim();
+        if (teacher.length() > 20) {
+            teacher = teacher.substring(0, 20);
+        }
+        if (teacher.length() == 0) {
+            teacher = "老师";
+        }
+        boolean force = p.optBoolean("force", false);
+        if (!force) {
+            int minutes = cfg().num("duplicate_minutes");
+            String dup = store().callRecentDuplicate(number, teacher, minutes);
+            if (dup != null) {
+                throw new ApiError(number + " 号 " + name + " 刚刚叫过一次（"
+                        + dup.substring(Math.min(11, dup.length())) + "）",
+                        "duplicate", 409);
+            }
+        }
+        String phrase = composePhrase(cfg().str("phrase"), number, name, teacher, note);
+        store().callAdd(number, name, note, teacher, phrase);
+        Speaker.get(ctx).say(phrase, cfg().bool("prompt_enabled"));
+        log("call", number + " " + name + (note.length() > 0 ? "（" + note + "）" : ""));
+
+        JSONObject o = new JSONObject();
+        o.put("number", number);
+        o.put("name", name);
+        o.put("phrase", phrase);
+        o.put("call_count", store().callCount());
+        o.put("today_count", store().callCountToday());
+        return o;
+    }
+
+    private JSONObject sendMessage(JSONObject p) throws Exception {
+        String text = trim(need(p, "text"), 500);
+        String teacher = p.optString("teacher", cfg().str("teacher"));
+        if (teacher != null && teacher.length() > 20) {
+            teacher = teacher.substring(0, 20);
+        }
+        store().messageAdd(text, teacher);
+        Speaker.get(ctx).say(text, false);
+        log("message", text);
+        return one("text", text);
+    }
+
+    /** 与桌面版一致：占位符替换 + 空白折叠。 */
+    public static String composePhrase(String template, String number, String name,
+                                       String teacher, String note) {
+        String tpl = (template == null || template.length() == 0)
+                ? "请%number%号%name%到%teacher%办公室%note%" : template;
+        String noteTxt = (note == null || note.length() == 0) ? "" : ("，" + note);
+        String text = tpl.replace("%number%", number == null ? "" : number)
+                .replace("%name%", name == null ? "" : name)
+                .replace("%teacher%", (teacher == null || teacher.length() == 0) ? "老师" : teacher)
+                .replace("%note%", noteTxt);
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    // ================================================================ settings
+    private JSONObject settingsGet(boolean local) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("config", cfg().asJson());
+        JSONArray voices = new JSONArray();
+        for (JSONObject v : Speaker.get(ctx).voiceOptions()) {
+            voices.put(v);
+        }
+        o.put("voices", voices);
+        JSONArray ips = new JSONArray();
+        for (String ip : NetUtil.lanIps()) {
+            ips.put(ip);
+        }
+        o.put("lan_ips", ips);
+        o.put("local", local);
+        return o;
+    }
+
+    private JSONObject settingsSet(JSONObject p, boolean local) throws Exception {
+        JSONObject patch = p.optJSONObject("config");
+        if (patch == null) {
+            patch = p;
+        }
+        if (patch.has("port") && patch.optInt("port", 0) != cfg().num("port")) {
+            int port = patch.optInt("port", 0);
+            if (!NetUtil.portFree(port)) {
+                throw new ApiError("端口 " + port + " 用不了：已被占用或被系统限制");
+            }
+        }
+        Map<String, Object> patchMap = Json.toMap(patch);
+        Map<String, Object> updated = cfg().update(patchMap);
+        log("settings.set", patch.toString());
+        JSONObject o = new JSONObject();
+        o.put("config", Json.of(updated));
+        return o;
+    }
+
+    // ===================================================================== PIN
+    private JSONObject authLogin(JSONObject p) throws Exception {
+        String pin = Pin.keepDigits(p.optString("pin", ""));
+        Object[] r = Pin.get(ctx).verify(pin);
+        boolean ok = ((Boolean) r[0]).booleanValue();
+        if (!ok) {
+            log("pin.fail", "P2P " + r[1]);
+            throw new ApiError(String.valueOf(r[1]), "bad_pin", 401);
+        }
+        log("pin.ok", "设备通过 PIN");
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("expires", 7 * 24 * 3600);
+        return o;
+    }
+
+    // ================================================================ 摄像头
+    private JSONObject camerasList() throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("cameras", Cameras.list());
+        o.put("index", cfg().num("camera_index"));
+        o.put("quality", cfg().str("camera_quality"));
+        o.put("fps", cfg().num("camera_fps"));
+        o.put("mic", cfg().bool("mic_enabled"));
+        o.put("talk", cfg().bool("talk_enabled"));
+        return o;
+    }
+
+    private JSONObject cameraSet(JSONObject p) throws Exception {
+        Map<String, Object> patch = new java.util.HashMap<String, Object>();
+        if (p.has("index")) {
+            patch.put("camera_index", p.optInt("index", 0));
+        }
+        if (p.has("quality")) {
+            String q = p.optString("quality");
+            if (!"smooth".equals(q) && !"standard".equals(q) && !"hd".equals(q)) {
+                throw new ApiError("画质只能是 smooth/standard/hd");
+            }
+            patch.put("camera_quality", q);
+        }
+        if (p.has("fps")) {
+            patch.put("camera_fps", p.optInt("fps", 10));
+        }
+        if (p.has("mic")) {
+            patch.put("mic_enabled", p.optBoolean("mic", true));
+        }
+        if (p.has("talk")) {
+            patch.put("talk_enabled", p.optBoolean("talk", true));
+        }
+        JSONObject o = new JSONObject();
+        o.put("config", Json.of(cfg().update(patch)));
+        return o;
+    }
+
+    private JSONObject cameraSnapshot() throws Exception {
+        if (Cameras.count() == 0) {
+            throw new ApiError("这台设备没有可用的摄像头", "unsupported", 400);
+        }
+        Cameras.Live live = Cameras.live();
+        live.ensure(cfg().num("camera_index"), cfg().str("camera_quality"), cfg().num("camera_fps"));
+        byte[] jpeg = live.grab(6000);
+        if (jpeg == null || jpeg.length == 0) {
+            String err = live.error();
+            throw new ApiError(err != null && err.length() > 0 ? err
+                    : "摄像头还没有画面（可能被别的程序占用）", "camera", 503);
+        }
+        JSONObject o = new JSONObject();
+        o.put("w", live.width());
+        o.put("h", live.height());
+        o.put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+        return o;
+    }
+
+    private JSONObject cameraSelftest() throws Exception {
+        Cameras.Live live = Cameras.live();
+        live.ensure(cfg().num("camera_index"), cfg().str("camera_quality"), cfg().num("camera_fps"));
+        JSONArray frames = new JSONArray();
+        for (int i = 0; i < 5; i++) {
+            long t0 = System.currentTimeMillis();
+            byte[] b = live.grab(4000);
+            JSONObject f = new JSONObject();
+            f.put("i", i);
+            if (b == null) {
+                f.put("error", live.error());
+                frames.put(f);
+                break;
+            }
+            f.put("w", live.width());
+            f.put("h", live.height());
+            f.put("size", b.length);
+            f.put("ms", System.currentTimeMillis() - t0);
+            frames.put(f);
+        }
+        JSONObject o = new JSONObject();
+        o.put("frames", frames);
+        return o;
+    }
+
+    // ================================================================ 提示音
+    private JSONObject soundUpload(JSONObject p) throws Exception {
+        String data = p.optString("data", "");
+        if (data == null || data.length() == 0) {
+            throw new ApiError("缺少音频数据");
+        }
+        String name = p.optString("name", "custom.wav");
+        String lower = name.toLowerCase(Locale.US);
+        if (!lower.endsWith(".wav") && !lower.endsWith(".mp3")
+                && !lower.endsWith(".ogg") && !lower.endsWith(".m4a")) {
+            throw new ApiError("只支持 wav / mp3 / ogg / m4a 提示音");
+        }
+        byte[] raw = Base64.decode(data, Base64.DEFAULT);
+        if (raw.length == 0) {
+            throw new ApiError("音频数据为空");
+        }
+        if (raw.length > 8 * 1024 * 1024) {
+            throw new ApiError("提示音太大了（上限 8MB）");
+        }
+        File dir = new File(ctx.getFilesDir(), "sounds");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new ApiError("提示音目录建不出来");
+        }
+        // 只保留文件名，防止路径穿越
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        File out = new File(dir, name);
+        FileOutputStream fos = new FileOutputStream(out);
+        fos.write(raw);
+        fos.flush();
+        fos.close();
+        cfg().update(twoKv("sound_file", name, "prompt_sound", "custom"));
+        log("sound.upload", name + " (" + raw.length + " 字节)");
+        JSONObject o = new JSONObject();
+        o.put("config", cfg().asJson());
+        return o;
+    }
+
+    // ================================================================ 设备 / 管理
+    private JSONObject deviceAdmin(String cmd, JSONObject p) throws Exception {
+        String token = p.optString("_admin", "");
+        if (token.length() == 0) {
+            throw new ApiError("需要管理密码", "need_admin", 403);
+        }
+        SignalApi api = new SignalApi(cfg().str("signal_url"));
+        if ("device.list".equals(cmd)) {
+            SignalApi.Res r = api.getAdmin("/api/device/devices", token);
+            if (!r.ok()) {
+                throw new ApiError(r.error(), "need_admin", 403);
+            }
+            JSONObject o = new JSONObject();
+            o.put("devices", r.body.optJSONArray("devices"));
+            o.put("self_code", Identity.machineCode(ctx));
+            o.put("hostname", Identity.hostname(ctx));
+            o.put("device_name", Identity.deviceName(ctx));
+            return o;
+        }
+        if ("device.add".equals(cmd) || "device.rename".equals(cmd) || "device.delete".equals(cmd)) {
+            String path = "/api/device/devices" + ("device.add".equals(cmd) ? "/add"
+                    : "device.rename".equals(cmd) ? "/rename" : "/delete");
+            SignalApi.Res r = api.postAdmin(path, p, token);
+            if (!r.ok()) {
+                throw new ApiError(r.error(), "need_admin", 403);
+            }
+            return r.body;
+        }
+        throw new ApiError("没有这个命令：" + cmd, "unknown_command", 404);
+    }
+
+    private JSONObject admin(String cmd, JSONObject p) throws Exception {
+        SignalApi api = new SignalApi(cfg().str("signal_url"));
+        if ("admin.login".equals(cmd)) {
+            SignalApi.Res r = api.post("/api/admin/login",
+                    one("password", p.optString("password", "")));
+            if (r.ok()) {
+                JSONObject o = new JSONObject();
+                o.put("token", r.body.optString("token"));
+                o.put("exp", r.body.optLong("exp"));
+                o.put("cloud", true);
+                return o;
+            }
+            throw new ApiError(r.error(), "bad_admin", 401);
+        }
+        if ("admin.status".equals(cmd)) {
+            JSONObject o = new JSONObject();
+            o.put("cloud", true);
+            o.put("password", JSONObject.NULL);
+            o.put("updated", "");
+            o.put("enabled", true);
+            return o;
+        }
+        if ("admin.set".equals(cmd)) {
+            SignalApi.Res r = api.postAdmin("/api/admin/set",
+                    Json.of(twoKv("token", p.optString("_admin", ""), "password", need(p, "password"))),
+                    null);
+            if (r.ok()) {
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("cloud", true);
+                return o;
+            }
+            throw new ApiError(r.error(), "bad_admin", 400);
+        }
+        throw new ApiError("没有这个命令：" + cmd, "unknown_command", 404);
+    }
+
+    // ================================================================== 工具
+    private static String need(JSONObject p, String key) {
+        String v = p == null ? "" : p.optString(key, "");
+        v = v == null ? "" : v.trim();
+        if (v.length() == 0) {
+            throw new ApiError("缺少参数：" + key);
+        }
+        return v;
+    }
+
+    private static String trim(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        s = s.trim();
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    private static JSONObject one(String k, Object v) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put(k, v == null ? JSONObject.NULL : v);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    /** 给 Cfg.update 用的补丁（Map），别和 JSONObject 混用。 */
+    private static Map<String, Object> kv(String k, Object v) {
+        Map<String, Object> m = new java.util.HashMap<String, Object>();
+        m.put(k, v);
+        return m;
+    }
+
+    private static JSONObject count(String k, int v) {
+        return one(k, v);
+    }
+
+    static Map<String, Object> twoKv(String k1, Object v1, String k2, Object v2) {
+        Map<String, Object> m = new java.util.HashMap<String, Object>();
+        m.put(k1, v1);
+        m.put(k2, v2);
+        return m;
+    }
+}
