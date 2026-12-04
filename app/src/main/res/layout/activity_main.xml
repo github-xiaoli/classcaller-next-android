@@ -117,15 +117,32 @@
             android:visibility="gone" />
 
         <!-- ============ 上 80%：叫到的学号（七段数码管，自己撑满） ============ -->
-        <com.xiaoli.xhzx.classcaller.ui.SevenSegView
-            android:id="@+id/main_seven"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="4"
-            android:paddingLeft="20dp"
-            android:paddingTop="2dp"
-            android:paddingRight="20dp"
-            android:paddingBottom="2dp" />
+            android:layout_weight="4">
+
+            <com.xiaoli.xhzx.classcaller.ui.SevenSegView
+                android:id="@+id/main_seven"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:paddingLeft="20dp"
+                android:paddingTop="2dp"
+                android:paddingRight="20dp"
+                android:paddingBottom="2dp" />
+
+            <!-- 叫号时间（例：叫号时间 18:25） -->
+            <TextView
+                android:id="@+id/main_call_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="right|top"
+                android:layout_marginTop="6dp"
+                android:layout_marginRight="20dp"
+                android:text=""
+                android:textColor="@color/text_dim"
+                android:textSize="16sp" />
+        </FrameLayout>
 
         <!-- ============ 下 20%：叫号语 / 老师发的消息（姓名与老师名绿色加大） ============ -->
         <FrameLayout

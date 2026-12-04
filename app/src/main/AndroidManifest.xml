@@ -22,6 +22,12 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- Android 11+ 的包可见性：不声明就查不到 Dhizuku 的 ContentProvider，
+         表现是 "Unknown authority com.rosan.dhizuku.server.provider" -->
+    <queries>
+        <package android:name="com.rosan.dhizuku" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="true"

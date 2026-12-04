@@ -430,6 +430,13 @@
                 android:text="锁定音量（用户改不了音量键）"
                 android:textSize="13sp" />
 
+            <CheckBox
+                android:id="@+id/priv_debug_lock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="同时禁用 USB 调试（断电一样的保护；一旦开启 adb 就连不上，要恢复只能在本页点「撤销全部限制」）"
+                android:textSize="13sp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
