@@ -225,6 +225,13 @@ public class SettingsTab {
                         }
                     }
                 });
+        ((Button) root.findViewById(R.id.btn_diag)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        runDiag();
+                    }
+                });
         ((Button) root.findViewById(R.id.priv_dhizuku)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -659,6 +666,87 @@ public class SettingsTab {
                         }).start();
                     }
                 });
+    }
+
+    // ---------------------------------------------------------------- 一键自检
+    private void runDiag() {
+        Ui.toast(a, "正在自检，大约 5~10 秒…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final org.json.JSONObject r;
+                try {
+                    r = com.xiaoli.xhzx.classcaller.core.Diagnose.run(a);
+                } catch (Throwable e) {
+                    final String msg = String.valueOf(e.getMessage());
+                    Ui.run(new Runnable() {
+                        @Override
+                        public void run() {
+                            Ui.alert(a, "自检失败", msg);
+                        }
+                    });
+                    return;
+                }
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        showDiag(r);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showDiag(org.json.JSONObject r) {
+        final StringBuilder sb = new StringBuilder();
+        org.json.JSONArray items = r.optJSONArray("items");
+        int bad = 0;
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject o = items.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                boolean ok = o.optBoolean("ok");
+                if (!ok) {
+                    bad++;
+                }
+                sb.append(ok ? "✅ " : "❌ ").append(o.optString("name")).append('\n');
+                String d = o.optString("detail");
+                if (d != null && d.length() > 0) {
+                    sb.append("      ").append(d).append('\n');
+                }
+            }
+        }
+        sb.append('\n').append(bad == 0 ? "全部通过，可以上教室用了。"
+                : ("有 " + bad + " 项不正常，见上面的 ❌；排查顺序：先看网络与云端登记，再看摄像头。"));
+
+        android.widget.TextView tv = new android.widget.TextView(a);
+        tv.setText(sb.toString());
+        tv.setTextSize(13);
+        tv.setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 16), Ui.dp(a, 8));
+        tv.setTextIsSelectable(true);
+        android.widget.ScrollView sv = new android.widget.ScrollView(a);
+        sv.addView(tv);
+        new AlertDialog.Builder(a)
+                .setTitle(r.optBoolean("ok") ? "自检：全部通过" : "自检结果")
+                .setView(sv)
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("复制结果", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        try {
+                            android.content.ClipboardManager cm =
+                                    (android.content.ClipboardManager) a.getSystemService(
+                                            android.content.Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                    "自检结果", sb.toString()));
+                            Ui.toast(a, "已复制，可直接粘出来排查");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                })
+                .show();
     }
 
     private void requestDhizuku() {

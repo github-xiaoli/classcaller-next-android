@@ -38,6 +38,9 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      - name: 核对前后端命令契约
+        run: python3 tools/check_contract.py
+
       - name: 构建 debug + release
         run: |
           chmod +x ./gradlew

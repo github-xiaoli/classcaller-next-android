@@ -36,6 +36,7 @@ public final class Api {
         LOCAL_ONLY.add("app.autostart");
         LOCAL_ONLY.add("priv.state");
         LOCAL_ONLY.add("priv.apply");
+        LOCAL_ONLY.add("diag.run");
     }
 
     private final Context ctx;
@@ -243,6 +244,9 @@ public final class Api {
             }
             if (c.startsWith("admin.")) {
                 return admin(c, p);
+            }
+            if ("diag.run".equals(c)) {
+                return Diagnose.run(ctx);
             }
             if (c.equals("priv.state") || c.equals("priv.apply")) {
                 return com.xiaoli.xhzx.classcaller.priv.Priv.stateJson(ctx);

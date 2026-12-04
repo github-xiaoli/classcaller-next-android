@@ -454,6 +454,14 @@
             <TextView style="@style/H2" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:text="关于" />
 
+            <Button
+                android:id="@+id/btn_diag"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="10dp"
+                android:text="一键自检（权限 / 摄像头 / 语音 / 网络 / 信令 / 提权）" />
+
             <TextView
                 android:id="@+id/about_version"
                 style="@style/Hint"
