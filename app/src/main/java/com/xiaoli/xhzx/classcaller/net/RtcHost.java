@@ -1,0 +1,1059 @@
+package com.xiaoli.xhzx.classcaller.net;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Log;
+
+import com.xiaoli.xhzx.classcaller.core.Api;
+import com.xiaoli.xhzx.classcaller.core.ApiError;
+import com.xiaoli.xhzx.classcaller.core.Cfg;
+import com.xiaoli.xhzx.classcaller.core.Identity;
+import com.xiaoli.xhzx.classcaller.core.Json;
+import com.xiaoli.xhzx.classcaller.core.Pin;
+import com.xiaoli.xhzx.classcaller.core.SignalApi;
+import com.xiaoli.xhzx.classcaller.core.Store;
+import com.xiaoli.xhzx.classcaller.core.Tls;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.webrtc.AudioSource;
+import org.webrtc.AudioTrack;
+import org.webrtc.DataChannel;
+import org.webrtc.IceCandidate;
+import org.webrtc.MediaConstraints;
+import org.webrtc.MediaStream;
+import org.webrtc.PeerConnection;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.RtpReceiver;
+import org.webrtc.RtpSender;
+import org.webrtc.SdpObserver;
+import org.webrtc.SessionDescription;
+import org.webrtc.audio.JavaAudioDeviceModule;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+/**
+ * P2P 直连**主机**：安卓手机 = WebRTC 主机，浏览器 = 观看/遥控端。
+ *
+ * <p>完全复用原项目的信令协议（Cloudflare Worker + Durable Object）：
+ * <pre>
+ *   主机 → wss://signal/ws?role=host&amp;id=…&amp;room=&lt;主机名&gt;&amp;code=&lt;设备识别码&gt;
+ *   收到 viewer-join(id) → 建 RTCPeerConnection、加麦克风轨道、建 "cc" 数据通道、发 offer
+ *   收到 offer / answer / ice → 常规设置
+ *   数据通道内：{"t":"rpc","id":1,"cmd":"call","payload":{…}} → {"t":"rpc-res","id":1,"ok":true,"data":{…}}
+ * </pre>
+ *
+ * <p>红线与桌面版一致：只用 STUN、不做 TURN 中继、信令只转发 SDP/ICE。
+ */
+public final class RtcHost {
+
+    private static final String TAG = "RtcHost";
+
+    /** 未登录时也允许的命令。 */
+    private static final java.util.Set<String> ALLOWED_BEFORE_AUTH = new java.util.HashSet<String>();
+
+    static {
+        ALLOWED_BEFORE_AUTH.add("auth.login");
+        ALLOWED_BEFORE_AUTH.add("status");
+        ALLOWED_BEFORE_AUTH.add("screen.size");
+        ALLOWED_BEFORE_AUTH.add("settings.get");
+    }
+
+    private static RtcHost instance;
+    private final Context ctx;
+
+    public static synchronized RtcHost get(Context ctx) {
+        if (instance == null) {
+            instance = new RtcHost(ctx.getApplicationContext());
+        }
+        return instance;
+    }
+
+    public static RtcHost get() {
+        return instance;
+    }
+
+    // ------------------------------------------------------------------ 状态
+    private volatile boolean running;
+    private volatile String error = "";
+    private final String hostId = "cc-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+    private final Map<String, Peer> peers = Collections.synchronizedMap(new HashMap<String, Peer>());
+
+    private PeerConnectionFactory factory;
+    private JavaAudioDeviceModule adm;
+    private AudioSource audioSource;
+    private AudioTrack micTrack;
+
+    private WebSocket ws;
+    private OkHttpClient client;
+    private HandlerThread ctrlThread;
+    private Handler ctrl;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private List<PeerConnection.IceServer> iceServers = new ArrayList<PeerConnection.IceServer>();
+    private long pingTimer = 0;
+
+    private RtcHost(Context ctx) {
+        this.ctx = ctx;
+    }
+
+    // ================================================================== 控制
+    public synchronized void start() {
+        if (running) {
+            return;
+        }
+        running = true;
+        error = "";
+        try {
+            initFactory();
+        } catch (Throwable e) {
+            running = false;
+            error = "WebRTC 初始化失败：" + e.getMessage();
+            Log.w(TAG, error, e);
+            return;
+        }
+        ctrlThread = new HandlerThread("rtc-ctrl");
+        ctrlThread.start();
+        ctrl = new Handler(ctrlThread.getLooper());
+        client = Tls.client(ctx);
+        startPing();
+        connect();
+        Store.get(ctx).log("p2p.start", "P2P 主机启动");
+    }
+
+    public synchronized void stop() {
+        running = false;
+        stopPing();
+        closeWs();
+        closeAllPeers();
+        if (ctrlThread != null) {
+            try {
+                ctrlThread.quitSafely();
+            } catch (Exception ignored) {
+            }
+            ctrlThread = null;
+            ctrl = null;
+        }
+        disposeFactory();
+        Store.get(ctx).log("p2p.stop", "P2P 主机停止");
+    }
+
+    public JSONObject statusJson() {
+        JSONObject o = new JSONObject();
+        try {
+            // 顺手申领一次主机名（失败了也能告诉界面原因）
+            String hostname = Cfg.get(ctx).str("hostname");
+            if (hostname == null || hostname.length() == 0) {
+                try {
+                    Identity.reclaim(ctx);
+                } catch (Exception ignored) {
+                }
+            }
+            o.put("enabled", running);
+            o.put("connected", anyChannelOpen());
+            o.put("peers", peers.size());
+            JSONArray list = new JSONArray();
+            synchronized (peers) {
+                for (Peer p : peers.values()) {
+                    list.put(p.info());
+                }
+            }
+            o.put("peer_list", list);
+            o.put("hostname", Identity.hostname(ctx));
+            o.put("error", error);
+            o.put("host_id", hostId);
+            o.put("device_code", Identity.machineCode(ctx));
+            o.put("registered", Cfg.get(ctx).bool("device_registered"));
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public String lastError() {
+        return error;
+    }
+
+    private boolean anyChannelOpen() {
+        synchronized (peers) {
+            for (Peer p : peers.values()) {
+                if (p.channelOpen()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // ============================================================== 工厂/轨道
+    private void initFactory() {
+        if (factory != null) {
+            return;
+        }
+        PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(ctx)
+                        .setEnableInternalTracer(false)
+                        .createInitializationOptions());
+        adm = JavaAudioDeviceModule.builder(ctx)
+                .setUseHardwareAcousticEchoCanceler(true)
+                .setUseHardwareNoiseSuppressor(true)
+                .createAudioDeviceModule();
+        factory = PeerConnectionFactory.builder()
+                .setAudioDeviceModule(adm)
+                .createPeerConnectionFactory();
+    }
+
+    private void disposeFactory() {
+        if (micTrack != null) {
+            try {
+                micTrack.dispose();
+            } catch (Exception ignored) {
+            }
+            micTrack = null;
+        }
+        if (audioSource != null) {
+            try {
+                audioSource.dispose();
+            } catch (Exception ignored) {
+            }
+            audioSource = null;
+        }
+        if (factory != null) {
+            try {
+                factory.dispose();
+            } catch (Exception ignored) {
+            }
+            factory = null;
+        }
+        if (adm != null) {
+            try {
+                adm.release();
+            } catch (Exception ignored) {
+            }
+            adm = null;
+        }
+    }
+
+    /**
+     * 教室麦克风轨道：远端页面点「听声音」时听到的就是它；对讲（手机→教室）走反方向的音频轨，
+     * libwebrtc 的音频设备模块会自动把收到的远端音频从扬声器放出来，不用我们手动写 AudioTrack。
+     */
+    private AudioTrack ensureMicTrack() {
+        if (micTrack != null) {
+            return micTrack;
+        }
+        if (!Cfg.get(ctx).bool("mic_enabled")) {
+            return null;
+        }
+        try {
+            MediaConstraints constraints = new MediaConstraints();
+            constraints.mandatory.add(new MediaConstraints.KeyValuePair("googEchoCancellation", "true"));
+            constraints.mandatory.add(new MediaConstraints.KeyValuePair("googAutoGainControl", "true"));
+            constraints.mandatory.add(new MediaConstraints.KeyValuePair("googNoiseSuppression", "true"));
+            audioSource = factory.createAudioSource(constraints);
+            micTrack = factory.createAudioTrack("ccmic0", audioSource);
+            return micTrack;
+        } catch (Throwable e) {
+            Log.w(TAG, "麦克风轨道创建失败（可能没给权限）", e);
+            return null;
+        }
+    }
+
+    // ================================================================== 信令
+    private String signalQuery() {
+        Cfg cfg = Cfg.get(ctx);
+        String room = Identity.hostname(ctx);
+        String code = Identity.machineCode(ctx);
+        return "role=host&id=" + encode(hostId) + "&name=classroom&room=" + encode(room)
+                + "&code=" + encode(code);
+    }
+
+    private static String encode(String s) {
+        try {
+            return java.net.URLEncoder.encode(s == null ? "" : s, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void connect() {
+        if (!running) {
+            return;
+        }
+        String url = SignalApi.wsUrl(Cfg.get(ctx).str("signal_url"), signalQuery());
+        try {
+            ws = client.newWebSocket(new Request.Builder().url(url)
+                    .addHeader("User-Agent", "ClassCallerAndroid/" + com.xiaoli.xhzx.classcaller.Core.VERSION_NAME)
+                    .build(), new WebSocketListener() {
+                @Override
+                public void onOpen(WebSocket webSocket, Response response) {
+                    error = "";
+                    Store.get(ctx).log("p2p.signal", "已连接信令，房间 " + Identity.hostname(ctx));
+                }
+
+                @Override
+                public void onMessage(WebSocket webSocket, String text) {
+                    try {
+                        onSignal(Json.parse(text));
+                    } catch (Throwable e) {
+                        Log.w(TAG, "处理信令消息失败", e);
+                    }
+                }
+
+                @Override
+                public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                    error = "信令连接失败：" + t.getMessage();
+                    Log.w(TAG, error, t);
+                    ws = null;
+                    scheduleReconnect();
+                }
+
+                @Override
+                public void onClosed(WebSocket webSocket, int code, String reason) {
+                    ws = null;
+                    if (running) {
+                        scheduleReconnect();
+                    }
+                }
+            });
+        } catch (Throwable e) {
+            error = "信令连接异常：" + e.getMessage();
+            scheduleReconnect();
+        }
+    }
+
+    private void scheduleReconnect() {
+        if (!running || ctrl == null) {
+            return;
+        }
+        ctrl.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (running && ws == null) {
+                    connect();
+                }
+            }
+        }, 3000);
+    }
+
+    private void closeWs() {
+        WebSocket w = ws;
+        ws = null;
+        if (w != null) {
+            try {
+                w.close(1000, "bye");
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void startPing() {
+        stopPing();
+        if (ctrl == null) {
+            return;
+        }
+        final Runnable[] r = new Runnable[1];
+        r[0] = new Runnable() {
+            @Override
+            public void run() {
+                sendSignal("{\"type\":\"ping\",\"t\":" + (System.currentTimeMillis() / 1000) + "}");
+                pingTimer = System.currentTimeMillis();
+                if (running && ctrl != null) {
+                    ctrl.postDelayed(r[0], 20000);
+                }
+            }
+        };
+        ctrl.postDelayed(r[0], 20000);
+    }
+
+    private void stopPing() {
+        pingTimer = 0;
+    }
+
+    private void sendSignal(String raw) {
+        WebSocket w = ws;
+        if (w == null) {
+            return;
+        }
+        try {
+            w.send(raw);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendSignal(JSONObject o) {
+        sendSignal(o.toString());
+    }
+
+    // ------------------------------------------------------------ 信令事件
+    private void onSignal(JSONObject msg) throws Exception {
+        String type = msg.optString("type");
+        if ("welcome".equals(type)) {
+            JSONArray viewers = msg.optJSONArray("viewers");
+            if (viewers != null) {
+                for (int i = 0; i < viewers.length(); i++) {
+                    JSONObject v = viewers.optJSONObject(i);
+                    if (v != null && v.optString("id").length() > 0) {
+                        createPeer(v.optString("id"), v.optString("name"));
+                    }
+                }
+            }
+            return;
+        }
+        if ("pong".equals(type) || "host-join".equals(type)) {
+            return;
+        }
+        if ("viewer-join".equals(type)) {
+            createPeer(msg.optString("id"), msg.optString("name"));
+            return;
+        }
+        if ("viewer-leave".equals(type)) {
+            dropPeer(msg.optString("id"));
+            return;
+        }
+        if ("offer".equals(type)) {
+            onRemoteOffer(msg);
+            return;
+        }
+        if ("answer".equals(type)) {
+            Peer p = peers.get(msg.optString("from"));
+            if (p != null && p.pc != null) {
+                JSONObject sdp = msg.optJSONObject("sdp");
+                if (sdp != null) {
+                    p.pc.setRemoteDescription(new SimpleSdpObserver(),
+                            new SessionDescription(SessionDescription.Type.ANSWER,
+                                    sdp.optString("sdp")));
+                }
+            }
+            return;
+        }
+        if ("ice".equals(type)) {
+            Peer p = peers.get(msg.optString("from"));
+            JSONObject c = msg.optJSONObject("candidate");
+            if (p != null && p.pc != null && c != null) {
+                try {
+                    p.pc.addIceCandidate(new IceCandidate(
+                            c.optString("sdpMid"),
+                            c.optInt("sdpMLineIndex", 0),
+                            c.optString("candidate")));
+                } catch (Exception ignored) {
+                }
+            }
+            return;
+        }
+        if ("error".equals(type)) {
+            error = msg.optString("message", "信令拒绝");
+            Store.get(ctx).log("p2p.reject", error);
+            if (error.contains("未在云端登记") || error.contains("缺少设备识别码")) {
+                // 重新申领一次主机名，成功后重连
+                worker.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Cfg.get(ctx).update(single("device_registered", false));
+                            Identity.invalidateCache();
+                            JSONObject info = Identity.reclaim(ctx, true);
+                            Store.get(ctx).log("p2p.reclaim",
+                                    "重新申领：" + (info.optBoolean("claimed") ? "成功" : info.optString("error")));
+                        } catch (Exception e) {
+                            Store.get(ctx).log("p2p.reclaim", "重新申领失败：" + e.getMessage());
+                        }
+                        closeWs();
+                        scheduleReconnect();
+                    }
+                });
+            }
+        }
+    }
+
+    private static Map<String, Object> single(String k, Object v) {
+        Map<String, Object> m = new HashMap<String, Object>();
+        m.put(k, v);
+        return m;
+    }
+
+    private void onRemoteOffer(JSONObject msg) {
+        final String from = msg.optString("from");
+        Peer p = peers.get(from);
+        if (p == null || p.pc == null) {
+            return;
+        }
+        JSONObject sdp = msg.optJSONObject("sdp");
+        if (sdp == null) {
+            return;
+        }
+        p.pc.setRemoteDescription(new SimpleSdpObserver() {
+            @Override
+            public void onSetSuccess() {
+                Peer peer = peers.get(from);
+                if (peer == null || peer.pc == null) {
+                    return;
+                }
+                peer.pc.createAnswer(new CreateSdpObserver() {
+                    @Override
+                    public void onCreateSuccess(SessionDescription sdp1) {
+                        Peer peer2 = peers.get(from);
+                        if (peer2 == null || peer2.pc == null) {
+                            return;
+                        }
+                        peer2.pc.setLocalDescription(new SimpleSdpObserver(), sdp1);
+                        try {
+                            JSONObject out = new JSONObject();
+                            out.put("type", "answer");
+                            out.put("to", from);
+                            JSONObject s = new JSONObject();
+                            s.put("type", "answer");
+                            s.put("sdp", sdp1.description);
+                            out.put("sdp", s);
+                            sendSignal(out);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }, mediaConstraints());
+            }
+        }, new SessionDescription(SessionDescription.Type.OFFER, sdp.optString("sdp")));
+        // 对讲开始
+        Store.get(ctx).log("p2p.talk", "收到 " + from + " 的重协商（可能是对讲）");
+    }
+
+    private static MediaConstraints mediaConstraints() {
+        MediaConstraints c = new MediaConstraints();
+        c.mandatory.add(new MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"));
+        c.mandatory.add(new MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"));
+        return c;
+    }
+
+    // ================================================================== peers
+    private final class Peer {
+        final String id;
+        final String name;
+        PeerConnection pc;
+        DataChannel dc;
+        boolean authorized;
+        final boolean wantsCamera;      // id 后缀 _c 表示「班级监控」
+        boolean micAdded;
+        final long created = System.currentTimeMillis();
+
+        Peer(String id, String name) {
+            this.id = id;
+            this.name = name;
+            this.wantsCamera = id != null && id.endsWith("_c");
+        }
+
+        boolean channelOpen() {
+            return dc != null && dc.state() == DataChannel.State.OPEN;
+        }
+
+        JSONObject info() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", id);
+                o.put("name", name);
+                o.put("authorized", authorized);
+                o.put("channel", channelOpen());
+                JSONObject media = new JSONObject();
+                media.put("screen", !wantsCamera);
+                media.put("camera", wantsCamera);
+                media.put("mic", micAdded);
+                media.put("talk", false);
+                o.put("media", media);
+            } catch (Exception ignored) {
+            }
+            return o;
+        }
+    }
+
+    private void createPeer(final String viewerId, final String name) {
+        if (viewerId == null || viewerId.length() == 0) {
+            return;
+        }
+        if (Pin.get(ctx).blocked()) {
+            Store.get(ctx).log("p2p.reject", "外部访问已关闭，拒绝新设备：" + name);
+            return;
+        }
+        dropPeer(viewerId);
+        ensureIce(new Runnable() {
+            @Override
+            public void run() {
+                doCreatePeer(viewerId, name);
+            }
+        });
+    }
+
+    private void doCreatePeer(String viewerId, String name) {
+        if (factory == null) {
+            return;
+        }
+        try {
+            PeerConnection.RTCConfiguration cfg = new PeerConnection.RTCConfiguration(iceServers);
+            cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+            cfg.continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY;
+            final Peer peer = new Peer(viewerId, name);
+            peer.pc = factory.createPeerConnection(cfg, new PeerObserver(peer));
+            if (peer.pc == null) {
+                error = "PeerConnection 创建失败";
+                return;
+            }
+            // 远端页面「听声音」用的就是这条音频轨
+            AudioTrack mic = ensureMicTrack();
+            if (mic != null) {
+                RtpSender sender = peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
+                if (sender != null) {
+                    peer.micAdded = true;
+                }
+            }
+            DataChannel.Init init = new DataChannel.Init();
+            init.ordered = true;
+            peer.dc = peer.pc.createDataChannel("cc", init);
+            attachChannel(peer);
+
+            peer.pc.createOffer(new CreateSdpObserver() {
+                @Override
+                public void onCreateSuccess(SessionDescription sdp) {
+                    Peer p = peer;
+                    if (p.pc == null) {
+                        return;
+                    }
+                    p.pc.setLocalDescription(new SimpleSdpObserver(), sdp);
+                    try {
+                        JSONObject out = new JSONObject();
+                        out.put("type", "offer");
+                        out.put("to", p.id);
+                        JSONObject s = new JSONObject();
+                        s.put("type", "offer");
+                        s.put("sdp", sdp.description);
+                        out.put("sdp", s);
+                        sendSignal(out);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, mediaConstraints());
+
+            peers.put(viewerId, peer);
+            Store.get(ctx).log("p2p.peer", "新设备接入：" + (name == null || name.length() == 0
+                    ? viewerId : name));
+        } catch (Throwable e) {
+            error = "建连失败：" + e.getMessage();
+            Log.w(TAG, error, e);
+        }
+    }
+
+    private void attachChannel(final Peer peer) {
+        if (peer.dc == null) {
+            return;
+        }
+        peer.dc.registerObserver(new DataChannel.Observer() {
+            @Override
+            public void onBufferedAmountChange(long l) {
+            }
+
+            @Override
+            public void onStateChange() {
+                DataChannel dc = peer.dc;
+                if (dc != null && dc.state() == DataChannel.State.OPEN) {
+                    Store.get(ctx).log("p2p.channel", "数据通道已建立：" + peer.id);
+                }
+            }
+
+            @Override
+            public void onMessage(DataChannel.Buffer buffer) {
+                if (buffer == null || buffer.binary) {
+                    return;
+                }
+                try {
+                    byte[] data = new byte[buffer.data.remaining()];
+                    buffer.data.get(data);
+                    final JSONObject req = Json.parse(new String(data, "UTF-8"));
+                    worker.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            onRpc(peer, req);
+                        }
+                    });
+                } catch (Throwable e) {
+                    Log.w(TAG, "数据通道消息解析失败", e);
+                }
+            }
+        });
+    }
+
+    private final class PeerObserver implements PeerConnection.Observer {
+        private final Peer peer;
+
+        PeerObserver(Peer peer) {
+            this.peer = peer;
+        }
+
+        @Override
+        public void onSignalingChange(PeerConnection.SignalingState signalingState) {
+        }
+
+        @Override
+        public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
+            if (state == PeerConnection.IceConnectionState.FAILED
+                    || state == PeerConnection.IceConnectionState.CLOSED) {
+                Store.get(ctx).log("p2p.peer", peer.id + " ICE " + state);
+                if (state == PeerConnection.IceConnectionState.CLOSED) {
+                    dropPeer(peer.id);
+                }
+            }
+        }
+
+        @Override
+        public void onIceConnectionReceivingChange(boolean b) {
+        }
+
+        @Override
+        public void onIceGatheringChange(PeerConnection.IceGatheringState iceGatheringState) {
+        }
+
+        @Override
+        public void onIceCandidate(IceCandidate candidate) {
+            if (candidate == null) {
+                return;
+            }
+            try {
+                JSONObject out = new JSONObject();
+                out.put("type", "ice");
+                out.put("to", peer.id);
+                JSONObject c = new JSONObject();
+                c.put("candidate", candidate.sdp);
+                c.put("sdpMid", candidate.sdpMid);
+                c.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                out.put("candidate", c);
+                sendSignal(out);
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void onIceCandidatesRemoved(IceCandidate[] iceCandidates) {
+        }
+
+        @Override
+        public void onAddStream(MediaStream mediaStream) {
+        }
+
+        @Override
+        public void onRemoveStream(MediaStream mediaStream) {
+        }
+
+        @Override
+        public void onDataChannel(DataChannel dataChannel) {
+            // 观众主动开通道的情况：也接上
+            if (dataChannel != null && peer.dc == null) {
+                peer.dc = dataChannel;
+                attachChannel(peer);
+            }
+        }
+
+        @Override
+        public void onRenegotiationNeeded() {
+        }
+
+        @Override
+        public void onAddTrack(RtpReceiver receiver, MediaStream[] mediaStreams) {
+            // 对讲：远端把手机麦克风推过来，音频设备模块会自动从扬声器放出来
+            if (receiver != null && receiver.track() != null
+                    && "audio".equals(receiver.track().kind())) {
+                Store.get(ctx).log("p2p.talk", "对讲开始：" + peer.id);
+            }
+        }
+    }
+
+    private void dropPeer(String viewerId) {
+        Peer p = peers.remove(viewerId);
+        if (p == null) {
+            return;
+        }
+        try {
+            if (p.dc != null) {
+                p.dc.close();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            if (p.pc != null) {
+                p.pc.close();
+                p.pc.dispose();
+            }
+        } catch (Exception ignored) {
+        }
+        Store.get(ctx).log("p2p.peer", "设备离开：" + viewerId);
+    }
+
+    private void closeAllPeers() {
+        List<String> ids;
+        synchronized (peers) {
+            ids = new ArrayList<String>(peers.keySet());
+        }
+        for (String id : ids) {
+            dropPeer(id);
+        }
+    }
+
+    // ============================================================== ICE 列表
+    private void ensureIce(final Runnable then) {
+        if (!iceServers.isEmpty()) {
+            then.run();
+            return;
+        }
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    SignalApi api = new SignalApi(Cfg.get(ctx).str("signal_url"));
+                    JSONObject r = api.iceServers();
+                    JSONArray arr = r.optJSONArray("iceServers");
+                    if (arr == null || arr.length() == 0) {
+                        arr = new JSONArray();
+                        JSONObject s = new JSONObject();
+                        s.put("urls", new JSONArray(Collections.singletonList("stun:stun.cloudflare.com:3478")));
+                        arr.put(s);
+                    }
+                    List<PeerConnection.IceServer> list = new ArrayList<PeerConnection.IceServer>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject s = arr.optJSONObject(i);
+                        if (s == null) {
+                            continue;
+                        }
+                        Object urls = s.opt("urls");
+                        List<String> us = new ArrayList<String>();
+                        if (urls instanceof JSONArray) {
+                            JSONArray ua = (JSONArray) urls;
+                            for (int j = 0; j < ua.length(); j++) {
+                                us.add(ua.optString(j));
+                            }
+                        } else if (urls != null) {
+                            us.add(String.valueOf(urls));
+                        }
+                        if (us.isEmpty()) {
+                            continue;
+                        }
+                        PeerConnection.IceServer.Builder b =
+                                PeerConnection.IceServer.builder(us);
+                        if (s.optString("username").length() > 0) {
+                            b.setUsername(s.optString("username"));
+                            b.setPassword(s.optString("credential"));
+                        }
+                        list.add(b.createIceServer());
+                    }
+                    if (list.isEmpty()) {
+                        list.add(PeerConnection.IceServer
+                                .builder("stun:stun.cloudflare.com:3478").createIceServer());
+                    }
+                    iceServers = list;
+                } catch (Throwable e) {
+                    Log.w(TAG, "取 ICE 配置失败，用默认 STUN", e);
+                    iceServers = Collections.singletonList(PeerConnection.IceServer
+                            .builder("stun:stun.cloudflare.com:3478").createIceServer());
+                }
+                then.run();
+            }
+        });
+    }
+
+    // ================================================================== RPC
+    private void onRpc(Peer peer, JSONObject req) {
+        String kind = req.optString("t", "rpc");
+        Object reqId = req.opt("id");
+
+        if ("ping".equals(kind)) {
+            JSONObject pong = new JSONObject();
+            try {
+                pong.put("t", "pong");
+                pong.put("ts", req.opt("ts"));
+            } catch (Exception ignored) {
+            }
+            sendJson(peer, pong);
+            return;
+        }
+
+        String cmd = req.optString("cmd", "");
+        JSONObject payload = req.optJSONObject("payload");
+        if (payload == null) {
+            payload = new JSONObject();
+        }
+        if ("auth".equals(kind)) {
+            cmd = "auth.login";
+            payload = Json.parse("{\"pin\":\"" + req.optString("pin", "") + "\"}");
+        }
+
+        if (Pin.get(ctx).blocked()) {
+            sendErr(peer, reqId, "external_blocked", "外部访问已关闭，请到教室手机本机重新开启");
+            return;
+        }
+        if (!ALLOWED_BEFORE_AUTH.contains(cmd) && !peer.authorized) {
+            sendErr(peer, reqId, "need_login", "需要先输入 PIN 码");
+            return;
+        }
+
+        // 媒体开关要带 peer 状态，单独处理
+        if ("media.state".equals(cmd)) {
+            JSONObject o = new JSONObject();
+            try {
+                JSONObject media = new JSONObject();
+                media.put("screen", !peer.wantsCamera);
+                media.put("camera", peer.wantsCamera);
+                media.put("mic", peer.micAdded);
+                media.put("talk", false);
+                o.put("media", media);
+            } catch (Exception ignored) {
+            }
+            sendOk(peer, reqId, o);
+            return;
+        }
+        if ("media.set".equals(cmd)) {
+            boolean wantMic = payload.has("mic") ? payload.optBoolean("mic")
+                    : payload.optBoolean("camera") || payload.optBoolean("mic", true);
+            try {
+                if (wantMic && !peer.micAdded && peer.pc != null) {
+                    AudioTrack mic = ensureMicTrack();
+                    RtpSender sender = mic == null ? null
+                            : peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
+                    if (sender != null) {
+                        peer.micAdded = true;
+                        peer.pc.createOffer(new CreateSdpObserver() {
+                            @Override
+                            public void onCreateSuccess(SessionDescription sdp) {
+                                Peer p = peer;
+                                if (p.pc == null) {
+                                    return;
+                                }
+                                p.pc.setLocalDescription(new SimpleSdpObserver(), sdp);
+                                try {
+                                    JSONObject out = new JSONObject();
+                                    out.put("type", "offer");
+                                    out.put("to", p.id);
+                                    JSONObject s = new JSONObject();
+                                    s.put("type", "offer");
+                                    s.put("sdp", sdp.description);
+                                    out.put("sdp", s);
+                                    sendSignal(out);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }, mediaConstraints());
+                    }
+                }
+                JSONObject o = new JSONObject();
+                JSONObject media = new JSONObject();
+                media.put("screen", !peer.wantsCamera);
+                media.put("camera", peer.wantsCamera);
+                media.put("mic", peer.micAdded);
+                o.put("media", media);
+                sendOk(peer, reqId, o);
+            } catch (Exception e) {
+                sendErr(peer, reqId, "internal", "切换麦克风失败：" + e.getMessage());
+            }
+            return;
+        }
+
+        try {
+            JSONObject data = com.xiaoli.xhzx.classcaller.Core.api(ctx).dispatch(cmd, payload, false);
+            if ("auth.login".equals(cmd)) {
+                peer.authorized = true;
+                Store.get(ctx).log("p2p.auth", "设备已通过 PIN："
+                        + (peer.name == null || peer.name.length() == 0 ? peer.id : peer.name));
+            }
+            sendOk(peer, reqId, data);
+        } catch (ApiError e) {
+            sendErr(peer, reqId, e.code, e.getMessage());
+        } catch (Throwable e) {
+            sendErr(peer, reqId, "internal", e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private void sendOk(Peer peer, Object reqId, JSONObject data) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("t", "rpc-res");
+            o.put("id", reqId == null ? JSONObject.NULL : reqId);
+            o.put("ok", true);
+            o.put("data", data == null ? new JSONObject() : data);
+        } catch (Exception ignored) {
+        }
+        sendJson(peer, o);
+    }
+
+    private void sendErr(Peer peer, Object reqId, String code, String message) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("t", "rpc-res");
+            o.put("id", reqId == null ? JSONObject.NULL : reqId);
+            o.put("ok", false);
+            o.put("code", code);
+            o.put("error", message);
+        } catch (Exception ignored) {
+        }
+        sendJson(peer, o);
+    }
+
+    private void sendJson(Peer peer, JSONObject obj) {
+        DataChannel dc = peer == null ? null : peer.dc;
+        if (dc == null || dc.state() != DataChannel.State.OPEN) {
+            return;
+        }
+        try {
+            dc.send(new DataChannel.Buffer(
+                    ByteBuffer.wrap(obj.toString().getBytes("UTF-8")), false));
+        } catch (Exception ignored) {
+        }
+    }
+
+    // =============================================================== SDP 回调
+    private static class SimpleSdpObserver implements SdpObserver {
+        @Override
+        public void onCreateSuccess(SessionDescription sessionDescription) {
+        }
+
+        @Override
+        public void onSetSuccess() {
+            Log.d(TAG, "sdp set ok");
+        }
+
+        @Override
+        public void onCreateFailure(String s) {
+            Log.w(TAG, "sdp create failure: " + s);
+        }
+
+        @Override
+        public void onSetFailure(String s) {
+            Log.w(TAG, "sdp set failure: " + s);
+        }
+    }
+
+    private abstract static class CreateSdpObserver implements SdpObserver {
+        @Override
+        public void onSetSuccess() {
+            Log.d(TAG, "sdp set ok");
+        }
+
+        @Override
+        public void onCreateFailure(String s) {
+            Log.w(TAG, "sdp create failure: " + s);
+        }
+
+        @Override
+        public void onSetFailure(String s) {
+            Log.w(TAG, "sdp set failure: " + s);
+        }
+    }
+}

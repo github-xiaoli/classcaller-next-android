@@ -1,0 +1,556 @@
+package com.xiaoli.xhzx.classcaller.http;
+
+import android.content.Context;
+import android.util.Log;
+
+import com.xiaoli.xhzx.classcaller.Core;
+import com.xiaoli.xhzx.classcaller.core.Api;
+import com.xiaoli.xhzx.classcaller.core.ApiError;
+import com.xiaoli.xhzx.classcaller.core.Cfg;
+import com.xiaoli.xhzx.classcaller.core.Identity;
+import com.xiaoli.xhzx.classcaller.core.Json;
+import com.xiaoli.xhzx.classcaller.core.NetUtil;
+import com.xiaoli.xhzx.classcaller.core.Pin;
+import com.xiaoli.xhzx.classcaller.core.Store;
+
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 局域网内嵌 HTTP 服务：让同一 WiFi 下的浏览器直接打开 {@code http://手机IP:8848/}。
+ *
+ * <p>它的存在是为了完整迁移原项目的「网络设置」——教室没有外网、或者不想走信令的时候，
+ * 老师用浏览器开手机 IP 就能叫号。页面就是打包进 APK 的那套前端（assets/web），
+ * 命令走 {@code POST /api/rpc}，与 P2P 数据通道完全同一套 {@code {cmd,payload}}。
+ *
+ * <p>PIN 门禁：本机（127.0.0.1）免 PIN；局域网访问默认要 PIN（可在设置里关）。
+ */
+public final class LocalHttp {
+
+    private static final String TAG = "LocalHttp";
+    private static final String COOKIE = "cc_tok";
+
+    private static LocalHttp instance;
+    private final Context ctx;
+
+    private volatile ServerSocket server;
+    private volatile boolean running;
+    private volatile int port;
+    private final Set<String> tokens = Collections.synchronizedSet(new HashSet<String>());
+    private ExecutorService pool;
+    private Thread acceptor;
+
+    public static synchronized LocalHttp get(Context ctx) {
+        if (instance == null) {
+            instance = new LocalHttp(ctx.getApplicationContext());
+        }
+        return instance;
+    }
+
+    public static LocalHttp get() {
+        return instance;
+    }
+
+    /** 当前实际监听端口（没起来就是 0）。 */
+    public static int port() {
+        return instance == null ? 0 : instance.port;
+    }
+
+    private LocalHttp(Context ctx) {
+        this.ctx = ctx;
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    // ================================================================== 启停
+    public synchronized void start() {
+        if (running) {
+            return;
+        }
+        int want = Cfg.get(ctx).num("port");
+        if (want <= 0) {
+            want = 8848;
+        }
+        ServerSocket ss = null;
+        int bound = 0;
+        for (int i = 0; i < 12; i++) {
+            int p = want + i;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(p));
+                bound = p;
+                break;
+            } catch (Exception e) {
+                try {
+                    if (ss != null) {
+                        ss.close();
+                    }
+                } catch (Exception ignored) {
+                }
+                ss = null;
+            }
+        }
+        if (ss == null) {
+            Store.get(ctx).log("http.fail", "端口 " + want + " 起不来（都被占用了）");
+            return;
+        }
+        server = ss;
+        port = bound;
+        running = true;
+        pool = Executors.newFixedThreadPool(8);
+        acceptor = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                acceptLoop();
+            }
+        }, "http-accept");
+        acceptor.setDaemon(true);
+        acceptor.start();
+        Store.get(ctx).log("http.start", "局域网服务已启动：http://" + NetUtil.primaryIp() + ":" + port + "/");
+    }
+
+    public synchronized void stop() {
+        running = false;
+        ServerSocket s = server;
+        server = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (Exception ignored) {
+            }
+        }
+        if (pool != null) {
+            pool.shutdownNow();
+            pool = null;
+        }
+        acceptor = null;
+        port = 0;
+    }
+
+    private void acceptLoop() {
+        while (running) {
+            Socket sock = null;
+            try {
+                ServerSocket s = server;
+                if (s == null) {
+                    break;
+                }
+                sock = s.accept();
+                final Socket client = sock;
+                sock = null;
+                ExecutorService p = pool;
+                if (p != null) {
+                    p.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            handle(client);
+                        }
+                    });
+                } else {
+                    try {
+                        client.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception e) {
+                if (running) {
+                    Log.w(TAG, "accept 出错", e);
+                }
+            } finally {
+                if (sock != null) {
+                    try {
+                        sock.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    // ============================================================== 单次请求
+    private void handle(Socket sock) {
+        try {
+            sock.setSoTimeout(15000);
+            InputStream rawIn = new BufferedInputStream(sock.getInputStream());
+            String requestLine = readLine(rawIn);
+            if (requestLine == null || requestLine.length() == 0) {
+                return;
+            }
+            String[] parts = requestLine.split(" ");
+            if (parts.length < 2) {
+                return;
+            }
+            String method = parts[0];
+            String target = parts[1];
+
+            Map<String, String> headers = new HashMap<String, String>();
+            String line;
+            int contentLength = 0;
+            while ((line = readLine(rawIn)) != null && line.length() > 0) {
+                int idx = line.indexOf(':');
+                if (idx > 0) {
+                    String k = line.substring(0, idx).trim().toLowerCase();
+                    String v = line.substring(idx + 1).trim();
+                    headers.put(k, v);
+                    if ("content-length".equals(k)) {
+                        try {
+                            contentLength = Integer.parseInt(v);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+            byte[] body = new byte[0];
+            if (contentLength > 0) {
+                body = new byte[contentLength];
+                int read = 0;
+                while (read < contentLength) {
+                    int n = rawIn.read(body, read, contentLength - read);
+                    if (n <= 0) {
+                        break;
+                    }
+                    read += n;
+                }
+            }
+
+            String path = target;
+            String query = "";
+            int q = target.indexOf('?');
+            if (q >= 0) {
+                path = target.substring(0, q);
+                query = target.substring(q + 1);
+            }
+            String remote = sock.getInetAddress() == null ? "" : sock.getInetAddress().getHostAddress();
+            boolean local = isLocal(remote);
+
+            if ("/api/rpc".equals(path)) {
+                handleRpc(sock, body, headers, local);
+                return;
+            }
+            if ("/api/auth/session".equals(path)) {
+                JSONObject o = new JSONObject();
+                o.put("local", local);
+                o.put("logged_in", local || !Cfg.get(ctx).bool("pin_required_lan") || authed(headers));
+                o.put("pin_required", Cfg.get(ctx).bool("pin_required_lan"));
+                o.put("blocked", Pin.get(ctx).blocked());
+                o.put("version", Core.VERSION_NAME);
+                sendJson(sock, 200, o, null);
+                return;
+            }
+            if ("/api/auth/login".equals(path) && "POST".equals(method)) {
+                JSONObject in = Json.parse(new String(body, "UTF-8"));
+                Object[] r = Pin.get(ctx).verify(Pin.keepDigits(in.optString("pin")));
+                if (!((Boolean) r[0]).booleanValue()) {
+                    JSONObject o = err("bad_pin", String.valueOf(r[1]));
+                    sendJson(sock, 401, o, null);
+                    return;
+                }
+                String tok = randomToken();
+                tokens.add(tok);
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("data", new JSONObject().put("ok", true));
+                sendJson(sock, 200, o,
+                        "Set-Cookie: " + COOKIE + "=" + tok + "; Path=/; HttpOnly; SameSite=Lax");
+                return;
+            }
+            if ("/api/auth/logout".equals(path)) {
+                String tok = cookie(headers);
+                if (tok != null) {
+                    tokens.remove(tok);
+                }
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                sendJson(sock, 200, o, "Set-Cookie: " + COOKIE + "=; Path=/; Max-Age=0");
+                return;
+            }
+            if ("/api/health".equals(path)) {
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("you", remote);
+                o.put("port", port);
+                o.put("version", Core.VERSION_NAME);
+                o.put("hostname", Identity.hostname(ctx));
+                sendJson(sock, 200, o, null);
+                return;
+            }
+            if ("/api/identity.txt".equals(path)) {
+                StringBuilder sb = new StringBuilder();
+                sb.append("班级叫号器（安卓版）设备信息\n");
+                sb.append("设备识别码：").append(Identity.machineCode(ctx)).append('\n');
+                sb.append("主机名：").append(Identity.hostname(ctx)).append('\n');
+                sb.append("设备名：").append(Identity.deviceName(ctx)).append('\n');
+                sb.append("PIN：").append(Pin.get(ctx).plain()).append('\n');
+                sb.append("局域网：");
+                for (String ip : NetUtil.lanIps()) {
+                    sb.append(" http://").append(ip).append(':').append(port).append('/');
+                }
+                sb.append('\n');
+                sendText(sock, 200, "text/plain; charset=utf-8", sb.toString(),
+                        "Content-Disposition: attachment; filename=\"classcaller-device.txt\"");
+                return;
+            }
+            if ("/plain".equals(path)) {
+                sendText(sock, 200, "text/html; charset=utf-8",
+                        "<meta charset=utf-8><h3>服务正常</h3><p>端口 " + port
+                                + "，客户端 IP " + remote + "</p>", null);
+                return;
+            }
+            // 静态页面
+            serveAsset(sock, path);
+        } catch (Exception e) {
+            Log.w(TAG, "请求处理失败", e);
+        } finally {
+            try {
+                sock.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void handleRpc(Socket sock, byte[] body, Map<String, String> headers, boolean local)
+            throws IOException {
+        try {
+            boolean needPin = Cfg.get(ctx).bool("pin_required_lan") && !local;
+            if (needPin && !authed(headers)) {
+                sendJson(sock, 401, err("need_login", "需要先输入 PIN 码"), null);
+                return;
+            }
+            JSONObject in = Json.parse(new String(body, "UTF-8"));
+            String cmd = in.optString("cmd");
+            JSONObject payload = in.optJSONObject("payload");
+            JSONObject data = Core.api(ctx).dispatch(cmd, payload, local);
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("data", data);
+            sendJson(sock, 200, out, null);
+        } catch (ApiError e) {
+            sendJson(sock, e.status, err(e.code, e.getMessage()), null);
+        } catch (Exception e) {
+            sendJson(sock, 500, err("internal", e.getClass().getSimpleName() + ": " + e.getMessage()), null);
+        }
+    }
+
+    private boolean authed(Map<String, String> headers) {
+        String tok = cookie(headers);
+        return tok != null && tokens.contains(tok);
+    }
+
+    private static String cookie(Map<String, String> headers) {
+        String c = headers.get("cookie");
+        if (c == null) {
+            return null;
+        }
+        for (String part : c.split(";")) {
+            String p = part.trim();
+            if (p.startsWith(COOKIE + "=")) {
+                return p.substring(COOKIE.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    private static String randomToken() {
+        return java.util.UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static boolean isLocal(String ip) {
+        return ip != null && (ip.startsWith("127.") || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip));
+    }
+
+    // ============================================================== 静态资源
+    private void serveAsset(Socket sock, String path) throws IOException {
+        String p = path;
+        if (p == null || p.length() == 0 || "/".equals(p)) {
+            p = "/index.html";
+        }
+        // 干净 URL：/roster → roster.html；/settings/personal → settings.html
+        if (!p.startsWith("/static/") && !p.contains(".")) {
+            String last = p.substring(p.lastIndexOf('/') + 1);
+            if (last.length() == 0) {
+                last = "index";
+            }
+            if ("personal".equals(last) || "network".equals(last)
+                    || "control".equals(last) || "update".equals(last)) {
+                p = "/settings.html";
+            } else if ("login".equals(last)) {
+                p = "/index.html";
+            } else {
+                p = "/" + last + ".html";
+            }
+        }
+        if (p.contains("..")) {
+            p = "/index.html";
+        }
+        String assetPath = "web" + p;
+        byte[] data = readAsset(assetPath);
+        if (data == null) {
+            if (p.endsWith(".html")) {
+                sendText(sock, 404, "text/html; charset=utf-8",
+                        "<meta charset=utf-8><h3>页面没有打包进 APK</h3><p>" + assetPath
+                                + "</p><p>请用 <code>python tools/fetch_web.py</code> 生成 assets/web 后重新打包。</p>",
+                        null);
+            } else {
+                sendText(sock, 404, "text/plain; charset=utf-8", "404", null);
+            }
+            return;
+        }
+        String mime = mimeOf(p);
+        sendBytes(sock, 200, mime, data, null);
+    }
+
+    private byte[] readAsset(String path) {
+        InputStream in = null;
+        try {
+            in = ctx.getAssets().open(path);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } catch (FileNotFoundException e) {
+            return null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String mimeOf(String path) {
+        String p = path.toLowerCase();
+        if (p.endsWith(".html")) {
+            return "text/html; charset=utf-8";
+        }
+        if (p.endsWith(".js")) {
+            return "application/javascript; charset=utf-8";
+        }
+        if (p.endsWith(".css")) {
+            return "text/css; charset=utf-8";
+        }
+        if (p.endsWith(".json")) {
+            return "application/json; charset=utf-8";
+        }
+        if (p.endsWith(".png")) {
+            return "image/png";
+        }
+        if (p.endsWith(".svg")) {
+            return "image/svg+xml";
+        }
+        if (p.endsWith(".ico")) {
+            return "image/x-icon";
+        }
+        if (p.endsWith(".woff2")) {
+            return "font/woff2";
+        }
+        return "application/octet-stream";
+    }
+
+    // ============================================================== 输出工具
+    private void sendJson(Socket sock, int status, JSONObject obj, String extraHeader) throws IOException {
+        sendText(sock, status, "application/json; charset=utf-8", obj.toString(), extraHeader);
+    }
+
+    private JSONObject err(String code, String message) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", false);
+            o.put("code", code);
+            o.put("error", message);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void sendText(Socket sock, int status, String mime, String text, String extraHeader)
+            throws IOException {
+        sendBytes(sock, status, mime, text == null ? new byte[0] : text.getBytes("UTF-8"), extraHeader);
+    }
+
+    private void sendBytes(Socket sock, int status, String mime, byte[] data, String extraHeader)
+            throws IOException {
+        OutputStream out = sock.getOutputStream();
+        StringBuilder sb = new StringBuilder();
+        sb.append("HTTP/1.1 ").append(status).append(' ').append(statusText(status)).append("\r\n");
+        sb.append("Content-Type: ").append(mime).append("\r\n");
+        sb.append("Content-Length: ").append(data.length).append("\r\n");
+        sb.append("Cache-Control: no-store\r\n");
+        sb.append("X-Content-Type-Options: nosniff\r\n");
+        sb.append("Connection: close\r\n");
+        if (extraHeader != null) {
+            sb.append(extraHeader).append("\r\n");
+        }
+        sb.append("\r\n");
+        out.write(sb.toString().getBytes("UTF-8"));
+        out.write(data);
+        out.flush();
+    }
+
+    private static String statusText(int code) {
+        switch (code) {
+            case 200:
+                return "OK";
+            case 400:
+                return "Bad Request";
+            case 401:
+                return "Unauthorized";
+            case 403:
+                return "Forbidden";
+            case 404:
+                return "Not Found";
+            case 409:
+                return "Conflict";
+            case 500:
+                return "Internal Server Error";
+            case 503:
+                return "Service Unavailable";
+            default:
+                return "OK";
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        int c;
+        boolean any = false;
+        while ((c = in.read()) >= 0) {
+            any = true;
+            if (c == '\n') {
+                break;
+            }
+            if (c != '\r') {
+                bos.write(c);
+            }
+        }
+        if (!any && bos.size() == 0) {
+            return null;
+        }
+        return new String(bos.toByteArray(), "UTF-8");
+    }
+}

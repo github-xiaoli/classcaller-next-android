@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#2A5BD7</color>
+    <color name="brand_dark">#1F47AD</color>
+    <color name="bg">#F4F6FB</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text">#1B2233</color>
+    <color name="text_dim">#6B7688</color>
+    <color name="line">#E3E8F2</color>
+    <color name="ok">#1B9C5B</color>
+    <color name="warn">#B3261E</color>
+    <color name="accent_yellow">#FFC53D</color>
+</resources>

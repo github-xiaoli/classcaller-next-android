@@ -1,0 +1,23 @@
+# 构建产物
+build/
+app/build/
+dist/
+*.apk
+*.aab
+*.idsig
+
+# Gradle / IDE
+.gradle/
+local.properties
+.idea/
+*.iml
+captures/
+
+# 日志与临时文件
+*.log
+err.log
+.DS_Store
+Thumbs.db
+
+# 本地镜像目录（tools/build-local.ps1 用到的中间产物）
+/cc-build/

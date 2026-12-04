@@ -1,0 +1,4 @@
+/* 由 tools/build_web.py 生成：安卓版隐藏未迁移的入口 */
+.app-item[href="/files"],
+.app-item[href="/remote"],
+.app-item[href="/devices"] { display: none !important; }
