@@ -108,6 +108,15 @@ public final class RtcHost {
     private long pingTimer = 0;
     /** 最近一次收到 pong 的时间：用来发现「连接看着还在、其实已经死了」。 */
     private volatile long lastPong = 0;
+    /**
+     * 记住「哪台电脑已经输过 PIN」，按 viewer id 存过期时间。
+     *
+     * <p>为什么要这个：网络抖一下重连，主机会把 peer 重建，`authorized` 归零；
+     * 但网页那边以为自己还登着，于是除白名单命令外全被 `need_login` 挡掉，
+     * 表现就是「监控点了没反应」。这里给 30 分钟的宽限，重连即视为仍授权。
+     */
+    private final java.util.Map<String, Long> authCache = new java.util.concurrent.ConcurrentHashMap<String, Long>();
+    private static final long AUTH_TTL_MS = 30 * 60 * 1000L;
 
     private RtcHost(Context ctx) {
         this.ctx = ctx;
@@ -658,6 +667,10 @@ public final class RtcHost {
                 }
             }, mediaConstraints());
 
+            Long exp = authCache.get(viewerId);
+            if (exp != null && exp > System.currentTimeMillis()) {
+                peer.authorized = true;      // 30 分钟内重连：沿用上次的授权
+            }
             peers.put(viewerId, peer);
             Store.get(ctx).log("p2p.peer", "新设备接入：" + (name == null || name.length() == 0
                     ? viewerId : name));
@@ -1018,6 +1031,7 @@ public final class RtcHost {
             JSONObject data = com.xiaoli.xhzx.classcaller.Core.api(ctx).dispatch(cmd, payload, false);
             if ("auth.login".equals(cmd)) {
                 peer.authorized = true;
+                authCache.put(peer.id, System.currentTimeMillis() + AUTH_TTL_MS);
                 Store.get(ctx).log("p2p.auth", "设备已通过 PIN："
                         + (peer.name == null || peer.name.length() == 0 ? peer.id : peer.name));
             }

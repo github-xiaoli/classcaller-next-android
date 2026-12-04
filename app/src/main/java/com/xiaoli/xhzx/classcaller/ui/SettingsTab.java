@@ -225,6 +225,13 @@ public class SettingsTab {
                         }
                     }
                 });
+        ((Button) root.findViewById(R.id.priv_org_save)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        saveOrgName();
+                    }
+                });
         ((Button) root.findViewById(R.id.priv_unlock_once)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -751,6 +758,50 @@ public class SettingsTab {
             sb.append("\n没授权时叫号照常可用，只是浏览器看不到画面、听不到声音。");
         }
         tv.setText(sb.toString());
+    }
+
+    /** 把「组织名称」写进系统的设备组织名（锁屏「此设备由 XXX 管理」）。 */
+    private void saveOrgName() {
+        final EditText et = (EditText) root.findViewById(R.id.set_org_name);
+        if (et == null) {
+            return;
+        }
+        final String name = et.getText().toString().trim();
+        Ui.toast(a, "正在设置组织名称…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                try {
+                    org.json.JSONObject opt = new org.json.JSONObject();
+                    opt.put("org_name", name);
+                    // 1) 写进配置（App 自己随时能用）
+                    try {
+                        com.xiaoli.xhzx.classcaller.core.Cfg.get(a).update(
+                                java.util.Collections.<String, Object>singletonMap("org_name", name));
+                    } catch (Throwable ignored) {
+                    }
+                    // 2) 再写进系统（锁屏上「此设备由 XXX 管理」）
+                    org.json.JSONObject r = com.xiaoli.xhzx.classcaller.priv.Priv.apply(a, opt);
+                    boolean ok = r.optBoolean("ok", false);
+                    String detail = r.optString("error", "");
+                    if (!ok) {
+                        detail = r.optString("message", detail);
+                    }
+                    msg = ok ? ("已设置：锁屏上会显示「此设备由 " + name + " 管理」")
+                            : ("设置失败：" + detail);
+                } catch (Throwable e) {
+                    msg = "设置失败：" + e.getMessage();
+                }
+                final String out = msg;
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        Ui.toast(a, out);
+                    }
+                });
+            }
+        }).start();
     }
 
     /** 试听：走一遍和叫号完全相同的语音链路，把每一环的结果说清楚。 */

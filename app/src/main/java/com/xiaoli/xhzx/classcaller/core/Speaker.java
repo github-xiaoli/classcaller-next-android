@@ -66,12 +66,69 @@ public final class Speaker {
         return instance;
     }
 
+    /** 播完一句的回调（主界面用它决定「什么时候显示下一个学号」）。 */
+    public interface Done {
+        void onDone(String tag);
+    }
+    /** 开播回调：这一条开始播了，主界面据此把屏幕切到这条叫号。 */
+    public interface Started {
+        void onStart(String tag);
+    }
+
+    private static final java.util.List<Started> starters =
+            new java.util.concurrent.CopyOnWriteArrayList<Started>();
+
+    public static void addStartListener(Started s) {
+        if (s != null && !starters.contains(s)) {
+            starters.add(s);
+        }
+    }
+
+    public static void removeStartListener(Started s) {
+        starters.remove(s);
+    }
+
+    private void notifyStart2(String tag) {
+        for (Started s : starters) {
+            try {
+                s.onStart(tag);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+
+    private static final java.util.List<Done> listeners =
+            new java.util.concurrent.CopyOnWriteArrayList<Done>();
+
+    public static void addDoneListener(Done d) {
+        if (d != null && !listeners.contains(d)) {
+            listeners.add(d);
+        }
+    }
+
+    public static void removeDoneListener(Done d) {
+        listeners.remove(d);
+    }
+
+    private void notifyDone(String tag) {
+        for (Done d : listeners) {
+            try {
+                d.onDone(tag);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static final class Job {
         final String text;
         final boolean prompt;
         final java.util.Map<String, Object> cfg;
+        /** 这条播报对应的业务标识，例如 "call:123"。 */
+        final String tag;
 
-        Job(String text, boolean prompt, java.util.Map<String, Object> cfg) {
+        Job(String text, boolean prompt, java.util.Map<String, Object> cfg, String tag) {
+            this.tag = tag;
             this.text = text;
             this.prompt = prompt;
             this.cfg = cfg;
@@ -143,11 +200,16 @@ public final class Speaker {
 
     /** 入队播报。prompt=true 表示先播提示音（叫号场景）。 */
     public void say(String text, boolean prompt) {
+        say(text, prompt, "");
+    }
+
+    /** @param tag 播完会原样回调给 {@link Done}，例如 "call:123" */
+    public void say(String text, boolean prompt, String tag) {
         if (text == null || text.trim().length() == 0) {
             return;
         }
         ensureWorker();
-        Job j = new Job(text.trim(), prompt, Cfg.get(ctx).asMap());
+        Job j = new Job(text.trim(), prompt, Cfg.get(ctx).asMap(), tag);
         if (!queue.offer(j)) {
             try {
                 queue.poll();
@@ -205,10 +267,12 @@ public final class Speaker {
         if (job.prompt) {
             promptSound(cfg);
         }
+        notifyStart2(job.tag);   // 开播 → 屏幕切到这条
         int times = Math.max(1, Math.min(10, intOf(cfg.get("play_count"), 1)));
         for (int i = 0; i < times; i++) {
             speakOnce(job.text, cfg, i == 0);
         }
+        notifyDone(job.tag);          // 播完了 → 主界面可以显示下一个学号
     }
 
     /**

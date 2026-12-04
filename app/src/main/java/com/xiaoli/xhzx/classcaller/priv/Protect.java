@@ -265,6 +265,17 @@ public final class Protect {
                 }
             }
 
+            // —— 组织名称：就是系统锁屏上「此设备由 XXX 管理」的那个名字 ——
+            String orgName = opt.optString("org_name", "").trim();
+            if (orgName.length() > 0) {
+                try {
+                    dpm.setOrganizationName(admin, orgName);
+                    done.put("组织名称", true);
+                } catch (Throwable e) {
+                    failed.put("组织名称：" + e.getMessage());
+                }
+            }
+
             if (volumeLock) {
                 try {
                     dpm.setMasterVolumeMuted(admin, false);
@@ -357,6 +368,10 @@ public final class Protect {
             }
             try {
                 dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES);
+            } catch (Throwable ignored) {
+            }
+            try {
+                dpm.setOrganizationName(admin, "");       // 清掉组织名称
             } catch (Throwable ignored) {
             }
             try {

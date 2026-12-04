@@ -1,5 +1,7 @@
 package com.xiaoli.xhzx.classcaller.priv;
 
+
+import com.xiaoli.xhzx.classcaller.core.Store;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
@@ -102,6 +104,22 @@ public final class Priv {
 
     // ================================================================== 应用
     /** 应用保护项；options 见 {@link Protect#apply}。 */
+    /** 把 Dhizuku 侧返回的失败项写进本进程日志（那边写不到我们的数据库）。 */
+    private static void logFailures(Context ctx, JSONObject result) {
+        try {
+            JSONObject failed = result == null ? null : result.optJSONObject("failed");
+            if (failed == null) {
+                return;
+            }
+            java.util.Iterator<String> it = failed.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Store.get(ctx).log("priv.fail", k + "：" + failed.optString(k));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static JSONObject apply(Context ctx, JSONObject options) {
         final String opt = options == null ? "{}" : options.toString();
         try {
@@ -112,7 +130,12 @@ public final class Priv {
                         return c.apply(opt);
                     }
                 });
-                return r == null ? fallback("Dhizuku 服务没有连上") : new JSONObject(r);
+                if (r == null) {
+                    return fallback("Dhizuku 服务没连上");
+                }
+                JSONObject out = new JSONObject(r);
+                logFailures(ctx, out);
+                return out;
             }
             return fallback("没有设备所有者权限：请先在 Dhizuku 里给本 App 授权");
         } catch (Throwable e) {

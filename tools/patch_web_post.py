@@ -151,11 +151,36 @@ def fix_wording(out: str) -> None:
                 write(path, new)
 
 
+def patch_p2p_reauth(out: str) -> None:
+    """网页端：遇到 need_login 自动用存着的 PIN 补一次授权再重试。"""
+    p = os.path.join(out, "static", "p2p.js")
+    if not os.path.isfile(p):
+        return
+    src = read(p)
+    if "rpcOnce" in src:
+        return
+    src = src.replace("  function rpc(cmd, payload) {\n    return new Promise((resolve, reject) => {",
+                      "  function rpcOnce(cmd, payload) {\n    return new Promise((resolve, reject) => {", 1)
+    wrapper = (
+        "\n  /* 重连后主机侧授权归零 -> 自动补一次 auth.login 再重试 */\n"
+        "  async function rpc(cmd, payload) {\n"
+        "    try {\n      return await rpcOnce(cmd, payload);\n    } catch (e) {\n"
+        "      const pin = S.pin || savedPin();\n"
+        "      if (e && e.code === \"need_login\" && pin && cmd !== \"auth.login\") {\n"
+        "        try {\n          await rpcOnce(\"auth.login\", { pin: pin });\n"
+        "          S.authorized = true;\n          return await rpcOnce(cmd, payload);\n"
+        "        } catch (e2) { throw e2; }\n      }\n      throw e;\n    }\n  }\n\n")
+    idx = src.index("  function rpcOnce(cmd, payload) {")
+    src = src[:idx] + wrapper + src[idx:]
+    write(p, src)
+
+
 def apply_all(out: str) -> None:
     add_org_field(out)
     hide_pages(out)
     patch_router(out)
     fix_wording(out)
+    patch_p2p_reauth(out)
     print("post-patch:", os.path.basename(out), "（组织名称 / 删除内网服务页）")
 
 
