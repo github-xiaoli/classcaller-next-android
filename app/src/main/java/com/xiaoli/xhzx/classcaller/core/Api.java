@@ -248,6 +248,9 @@ public final class Api {
             if ("diag.run".equals(c)) {
                 return Diagnose.run(ctx);
             }
+            if ("diag.tts".equals(c)) {
+                return ttsTest(p);
+            }
             if (c.equals("priv.state") || c.equals("priv.apply")) {
                 return com.xiaoli.xhzx.classcaller.priv.Priv.stateJson(ctx);
             }
@@ -292,6 +295,16 @@ public final class Api {
         o.put("net_online", nw.online());
         o.put("net_wifi", nw.wifi());
         o.put("net_detail", nw.detail());
+        // 手机端「极简主界面」只要这三样：最近一次叫号、最近一条消息、局域网地址
+        org.json.JSONArray recent = store().callList(1);
+        JSONObject lastCall = recent.optJSONObject(0);
+        if (lastCall != null) {
+            o.put("last_call", lastCall);
+        } else {
+            o.put("last_call", JSONObject.NULL);
+        }
+        JSONObject lastMsg = store().lastMessage();
+        o.put("last_message", lastMsg == null ? JSONObject.NULL : lastMsg);
         return o;
     }
 
@@ -699,6 +712,26 @@ public final class Api {
             throw new ApiError(r.error(), "bad_admin", 400);
         }
         throw new ApiError("没有这个命令：" + cmd, "unknown_command", 404);
+    }
+
+    /** 语音链路自测：合成一句、量一下字节数，顺便把系统引擎状态说清楚。 */
+    private JSONObject ttsTest(JSONObject p) throws Exception {
+        String text = p.optString("text", "请12号张三到王老师办公室");
+        String voice = cfg().str("tts_voice");
+        int rate = cfg().num("tts_rate");
+        JSONObject o = new JSONObject();
+        long t0 = System.currentTimeMillis();
+        java.io.File mp3 = EdgeTts.synth(ctx, text, voice, rate);
+        o.put("edge_ok", mp3 != null);
+        o.put("edge_ms", System.currentTimeMillis() - t0);
+        o.put("edge_bytes", mp3 == null ? 0 : mp3.length());
+        o.put("system_tts_ready", Speaker.get(ctx).systemError().length() == 0);
+        o.put("system_error", Speaker.get(ctx).systemError());
+        if (p.optBoolean("play", false)) {
+            Speaker.get(ctx).say(text, false);
+            o.put("playing", true);
+        }
+        return o;
     }
 
     // ================================================================== 工具

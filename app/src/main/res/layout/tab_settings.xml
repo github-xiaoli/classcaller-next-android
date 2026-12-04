@@ -9,6 +9,47 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- ============================ 权限与系统 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="权限与系统" />
+
+            <TextView
+                android:id="@+id/perm_state"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="正在检查权限…" />
+
+            <Button
+                android:id="@+id/btn_perms"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="申请摄像头 / 麦克风 / 通知权限" />
+
+            <Button
+                android:id="@+id/btn_home"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="设为主屏幕应用（跳到系统设置）" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="设成主屏幕应用后，开机、按 Home 都会回到叫号界面，等于「开机自动打开软件」。" />
+        </LinearLayout>
+
         <!-- ============================ 个性化 ============================ -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -178,6 +219,14 @@
                     android:paddingLeft="10dp"
                     android:textSize="14sp" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_test_tts"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="测试叫号语音（喇叭试听）" />
 
             <Button
                 android:id="@+id/set_save_personal"
@@ -440,6 +489,42 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="系统限制说明：设备所有者能禁掉音量键、WiFi/移动数据/飞行模式的开关、装应用、恢复出厂、安全模式、状态栏与电源菜单；但物理长按电源键 8~10 秒硬重启、拔电池、拔 SIM、关路由器这些，任何软件都挡不住。" />
+        </LinearLayout>
+
+        <!-- ============================ 更多 ============================ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="更多" />
+
+            <Button
+                android:id="@+id/btn_goto_roster"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:text="名条管理（手动增删 / 导入 CSV）" />
+
+            <Button
+                android:id="@+id/btn_goto_monitor"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="在本机预览监控画面" />
+
+            <Button
+                android:id="@+id/btn_goto_logs"
+                style="@style/BtnGhost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="运行日志" />
         </LinearLayout>
 
         <!-- ============================ 关于 ============================ -->

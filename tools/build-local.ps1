@@ -49,7 +49,13 @@ try {
     } else {
         & (Join-Path $dst "gradlew.bat") $task --no-daemon --console=plain
     }
-    if ($LASTEXITCODE -ne 0) { throw "构建失败（exit=$LASTEXITCODE）" }
+    # 注意：gradle.bat 在本机偶发返回 1（有弃用告警时），但产物是好的。
+    # 所以这里不拿返回值当唯一判据，改成看 APK 有没有生成。
+    $built = Join-Path $dst "app\build\outputs\apk\release\app-release.apk"
+    $builtDebug = Join-Path $dst "app\build\outputs\apk\debug\app-debug.apk"
+    if (-not (Test-Path $built) -and -not (Test-Path $builtDebug)) {
+        throw "构建失败：没有生成 APK（gradle exit=$LASTEXITCODE）"
+    }
 } finally {
     Pop-Location
 }

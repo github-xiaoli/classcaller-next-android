@@ -5,264 +5,499 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.xiaoli.xhzx.classcaller.Core;
 import com.xiaoli.xhzx.classcaller.R;
+import com.xiaoli.xhzx.classcaller.core.Api;
 import com.xiaoli.xhzx.classcaller.core.Cfg;
 import com.xiaoli.xhzx.classcaller.core.Identity;
+import com.xiaoli.xhzx.classcaller.core.NetWatch;
 import com.xiaoli.xhzx.classcaller.core.Pin;
+import com.xiaoli.xhzx.classcaller.http.LocalHttp;
 import com.xiaoli.xhzx.classcaller.net.RtcHost;
 import com.xiaoli.xhzx.classcaller.priv.Priv;
+
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 主界面：五个页签（叫号 / 名条 / 监控 / 设置 / 日志），顶栏显示主机名与 PIN。
+ * 主界面：**极简**，手机这一端只做「显示」和「设置」。
  *
- * <p>它同时是「主屏幕应用」的入口：声明了 CATEGORY_HOME，用户把它设成默认桌面后，
- * 开机、按 Home 键都会回到这里，等于实现了「开机自动打开软件」。
+ * <p>整屏只显示**最新的一条**：叫号语（按设置里的模板生成）或老师发来的文本消息，
+ * 谁新显示谁；其中「姓名」和「老师名称」用绿色大字突出。
+ * 底部一行小字 `IP:… 主机名:… PIN:…`，右上角只有「设置」。
+ *
+ * <p>三态：启动页（「科技改变生活」+「班级叫号器正在启动」+ 转圈 + 进度小字）
+ * → 主界面 → 二级页（设置 / 名条 / 监控 / 日志）。
+ *
+ * <p>兼容性：只用 API 21 就有的接口；系统主题色在 {@link Skin} 里按版本判断。
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_PERMS = 1001;
 
-    private final List<TextView> tabs = new ArrayList<TextView>();
-    private final List<View> panes = new ArrayList<View>();
-    private final String[] tabNames = new String[]{"叫号", "名条", "监控", "设置", "日志"};
+    /** 姓名/老师名的强调色（绿色，按需求「绿色大字体」）。 */
+    private static final int NAME_GREEN = 0xFF12A150;
+    private static final float NAME_SCALE = 1.28f;
 
-    private FrameLayout content;
-    private TextView hdrSub;
-    private TextView hdrPin;
+    /** 启动进度小字：只描述在做什么，不显示百分比。 */
+    private static final String[] STEPS = {
+            "正在读取配置…",
+            "正在准备名册与叫号记录…",
+            "正在准备语音引擎…",
+            "正在检查权限…",
+            "正在向云端登记本机…",
+            "正在连接信令服务器…",
+            "正在启动局域网服务…",
+            "准备就绪",
+    };
+
+    private View screenSplash;
+    private View screenMain;
+    private View screenSecondary;
+    private TextView splashText;
+    private TextView mainText;
+    private SevenSegView mainSeven;
+    private TextView mainBottom;
     private TextView netWarn;
-    private int current;
+    private TextView secondaryTitle;
+    private FrameLayout secondaryContent;
 
-    private CallTab callTab;
+    private SettingsTab settingsTab;
     private RosterTab rosterTab;
     private MonitorTab monitorTab;
-    private SettingsTab settingsTab;
     private LogsTab logsTab;
 
     private final Handler handler = new Handler();
-    private final Runnable headerTick = new Runnable() {
+    /** 每个进程只跑一次启动流程（横竖屏切换会重建 Activity，不能重放启动页）。 */
+    private static boolean sStarted;
+
+    private final Runnable poll = new Runnable() {
         @Override
         public void run() {
-            refreshHeader();
-            handler.postDelayed(this, 5000);
+            refreshMain();
+            handler.postDelayed(this, 1500);
         }
     };
 
+    // ================================================================ 生命周期
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Core.ensure(this);
         setContentView(R.layout.activity_main);
-        content = (FrameLayout) findViewById(R.id.content);
-        hdrSub = (TextView) findViewById(R.id.hdr_sub);
-        hdrPin = (TextView) findViewById(R.id.hdr_pin);
+
+        screenSplash = findViewById(R.id.screen_splash);
+        screenMain = findViewById(R.id.screen_main);
+        screenSecondary = findViewById(R.id.screen_secondary);
+        splashText = (TextView) findViewById(R.id.splash_text);
+        mainText = (TextView) findViewById(R.id.main_text);
+        mainSeven = (SevenSegView) findViewById(R.id.main_seven);
+        mainBottom = (TextView) findViewById(R.id.main_bottom_line);
         netWarn = (TextView) findViewById(R.id.net_warn);
+        secondaryTitle = (TextView) findViewById(R.id.secondary_title);
+        secondaryContent = (FrameLayout) findViewById(R.id.secondary_content);
 
-        buildTabs();
-        requestPerms();
-        Core.start(this);
-        select(0);
-        maybeKiosk();
+        ((TextView) findViewById(R.id.main_settings_btn)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showScreen("settings");
+                    }
+                });
+        ((TextView) findViewById(R.id.secondary_back)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showMain();
+                    }
+                });
+
+        // 白底 + 系统主题色（按钮、状态栏）
+        Skin.apply(this,
+                new int[]{R.id.main_settings_btn, R.id.secondary_back},
+                new int[]{R.id.main_bottom_line});
+        if (mainSeven != null) {
+            mainSeven.setSegmentColor(Skin.accent(this));   // 数码管用系统主题色
+        }
+        // 启动页背景、二级页顶栏也跟随系统主题色
+        Skin.tintBackgrounds(this, R.id.screen_splash, R.id.secondary_topbar);
+
+        showSplash();
+        startUp();
     }
-
-    /** 断网告警：没网时顶部出现红条，并说明「本机叫号仍可用」。 */
-    private final com.xiaoli.xhzx.classcaller.core.NetWatch.Listener netListener =
-            new com.xiaoli.xhzx.classcaller.core.NetWatch.Listener() {
-                @Override
-                public void onNet(boolean online, boolean wifi, String detail) {
-                    if (netWarn == null) {
-                        return;
-                    }
-                    if (online) {
-                        netWarn.setVisibility(View.GONE);
-                    } else {
-                        netWarn.setText("⚠ 已断网（" + detail + "）：本机叫号、语音、记录照常可用，"
-                                + "但浏览器现在连不上这台手机");
-                        netWarn.setVisibility(View.VISIBLE);
-                    }
-                }
-            };
 
     @Override
     protected void onResume() {
         super.onResume();
-        handler.removeCallbacks(headerTick);
-        handler.post(headerTick);
+        handler.removeCallbacks(poll);
+        handler.post(poll);
+        try {
+            NetWatch.get(this).addListener(netListener);
+            NetWatch.get(this).poke();
+        } catch (Throwable ignored) {
+        }
         if (settingsTab != null) {
-            settingsTab.refreshPriv();
-        }
-        try {
-            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).addListener(netListener);
-            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).poke();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        try {
-            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).removeListener(netListener);
-        } catch (Throwable ignored) {
+            settingsTab.refreshPermState();
         }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        handler.removeCallbacks(headerTick);
+        handler.removeCallbacks(poll);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try {
+            NetWatch.get(this).removeListener(netListener);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     public void onBackPressed() {
-        if (current != 0) {
-            select(0);
+        if (screenSecondary != null && screenSecondary.getVisibility() == View.VISIBLE) {
+            showMain();
             return;
         }
         moveTaskToBack(true);
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (rosterTab != null) {
-            rosterTab.onActivityResult(requestCode, resultCode, data);
-        }
-        if (settingsTab != null) {
-            settingsTab.onActivityResult(requestCode, resultCode, data);
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_PERMS && settingsTab != null) {
+            settingsTab.refreshPermState();
         }
     }
 
-    // ---------------------------------------------------------------- 页签
-    private void buildTabs() {
-        LinearLayout bar = (LinearLayout) findViewById(R.id.tabs);
-        for (int i = 0; i < tabNames.length; i++) {
-            final int idx = i;
-            TextView tv = Ui.tabView(this, tabNames[i]);
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    select(idx);
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bar.addView(tv, lp);
-            tabs.add(tv);
-        }
+    // ============================================================== 启动进度页
+    private void showSplash() {
+        screenSplash.setVisibility(View.VISIBLE);
+        screenMain.setVisibility(View.GONE);
+        screenSecondary.setVisibility(View.GONE);
     }
 
-    private void ensurePanes() {
-        if (!panes.isEmpty()) {
+    private void startUp() {
+        if (sStarted) {
+            showMain();
             return;
         }
-        callTab = new CallTab(this);
-        rosterTab = new RosterTab(this);
-        monitorTab = new MonitorTab(this);
-        settingsTab = new SettingsTab(this);
-        logsTab = new LogsTab(this);
-        addPane(callTab.view());
-        addPane(rosterTab.view());
-        addPane(monitorTab.view());
-        addPane(settingsTab.view());
-        addPane(logsTab.view());
+        sStarted = true;
+        final long t0 = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                step(STEPS[0]);
+                sleep(120);
+                try {
+                    Cfg.get(MainActivity.this).asMap();
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[1]);
+                sleep(120);
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this).rosterCount();
+                    Pin.get(MainActivity.this).plain();
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[2]);
+                sleep(150);
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Speaker.get(MainActivity.this);
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[3]);
+                sleep(80);
+                step(STEPS[4]);
+                try {
+                    Identity.reclaim(MainActivity.this);   // 申领主机名（信令要求识别码已登记）
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[5]);
+                try {
+                    if (Cfg.get(MainActivity.this).bool("p2p_enabled")) {
+                        RtcHost.get(MainActivity.this).start();
+                    }
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[6]);
+                try {
+                    LocalHttp.get(MainActivity.this).start();
+                } catch (Throwable ignored) {
+                }
+                step(STEPS[7]);
+                long spent = System.currentTimeMillis() - t0;
+                if (spent < 1400) {
+                    sleep(1400 - spent);          // 启动页别一闪而过
+                }
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        showMain();
+                        requestPerms(false);
+                        maybeKiosk();
+                    }
+                });
+            }
+        }, "startup").start();
     }
 
-    private void addPane(View v) {
-        panes.add(v);
-        content.addView(v, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        v.setVisibility(View.GONE);
+    private void step(final String text) {
+        Ui.run(new Runnable() {
+            @Override
+            public void run() {
+                if (splashText != null) {
+                    splashText.setText(text);
+                }
+            }
+        });
     }
 
-    public void select(int idx) {
-        ensurePanes();
-        if (idx < 0 || idx >= panes.size()) {
-            idx = 0;
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        current = idx;
-        // 离开监控页就停掉取帧，别在后台一直开摄像头
-        if (monitorTab != null && idx != 2) {
-            monitorTab.onHidden();
-        }
-        for (int i = 0; i < panes.size(); i++) {
-            panes.get(i).setVisibility(i == idx ? View.VISIBLE : View.GONE);
-        }
-        for (int i = 0; i < tabs.size(); i++) {
-            boolean on = i == idx;
-            tabs.get(i).setTextColor(on ? Color.parseColor("#2A5BD7") : Color.parseColor("#6B7688"));
-            tabs.get(i).setBackgroundColor(on ? Color.parseColor("#EEF3FF") : Color.TRANSPARENT);
-            tabs.get(i).getPaint().setFakeBoldText(on);
-            tabs.get(i).invalidate();
-        }
-        // 进页面时刷新各自的数据
-        if (idx == 0) {
-            callTab.refresh();
-        } else if (idx == 1) {
+    }
+
+    // ================================================================== 主界面
+    private void showMain() {
+        screenSplash.setVisibility(View.GONE);
+        screenSecondary.setVisibility(View.GONE);
+        screenMain.setVisibility(View.VISIBLE);
+        refreshMain();
+    }
+
+    private void showScreen(String name) {
+        View content;
+        String title;
+        if ("roster".equals(name)) {
+            if (rosterTab == null) {
+                rosterTab = new RosterTab(this);
+            }
+            content = rosterTab.view();
             rosterTab.refresh();
-        } else if (idx == 3) {
+            title = "名条管理";
+        } else if ("monitor".equals(name)) {
+            if (monitorTab == null) {
+                monitorTab = new MonitorTab(this);
+            }
+            content = monitorTab.view();
+            monitorTab.refreshCameras();
+            title = "监控预览";
+        } else if ("logs".equals(name)) {
+            if (logsTab == null) {
+                logsTab = new LogsTab(this);
+            }
+            content = logsTab.view();
+            logsTab.refresh();
+            title = "运行日志";
+        } else {
+            if (settingsTab == null) {
+                settingsTab = new SettingsTab(this);
+            }
+            content = settingsTab.view();
             settingsTab.refresh();
             settingsTab.refreshPriv();
-        } else if (idx == 4) {
-            logsTab.refresh();
-        } else if (idx == 2) {
-            monitorTab.refreshCameras();
+            settingsTab.refreshPermState();
+            title = "设置";
         }
+        if (monitorTab != null && !"monitor".equals(name)) {
+            monitorTab.onHidden();                 // 离开就停掉取帧
+        }
+        secondaryContent.removeAllViews();
+        secondaryContent.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        Skin.tintButtons(this, content);        // 设置页/名条页里的按钮也跟随主题色
+        Skin.tintBackgrounds(this, R.id.secondary_topbar);
+        secondaryTitle.setText(title);
+        screenMain.setVisibility(View.GONE);
+        screenSecondary.setVisibility(View.VISIBLE);
     }
 
-    private void refreshHeader() {
-        try {
-            Cfg cfg = Cfg.get(this);
-            boolean p2p = RtcHost.get(this).isRunning();
-            boolean chan = RtcHost.get(this).statusJson().optBoolean("connected");
-            String hn = Identity.hostname(this);
-            hdrSub.setText("主机名 " + hn + " · " + (p2p ? (chan ? "手机已接入" : "等待手机接入") : "P2P 未启用"));
-            boolean local = true;
-            hdrPin.setText("PIN " + (local ? Pin.get(this).plain() : "—"));
-            hdrPin.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Ui.input(MainActivity.this, "修改 PIN（6 位数字）", "留空表示不改",
-                            "", new Ui.Str() {
-                                @Override
-                                public void on(String value) {
-                                    if (value == null || value.trim().length() == 0) {
-                                        return;
-                                    }
-                                    try {
-                                        String pin = Pin.get(MainActivity.this).setPin(value);
-                                        Ui.toast(MainActivity.this, "PIN 已更新：" + pin);
-                                        refreshHeader();
-                                    } catch (Exception e) {
-                                        Ui.toast(MainActivity.this, "改 PIN 失败：" + e.getMessage());
-                                    }
-                                }
-                            });
+    /** 设置页里的入口按钮调这个。 */
+    public void gotoSecondary(String name) {
+        showScreen(name);
+    }
+
+    /** 主界面刷新：显示「最新的一条」——叫号语或文本消息，谁新显示谁。 */
+    private void refreshMain() {
+        if (screenMain == null || screenMain.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        ApiTask.run(this, "status", null, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject s) {
+                // 底部小字：IP / 主机名 / PIN
+                int port = s.optInt("http_port", 0);
+                org.json.JSONArray ips = s.optJSONArray("lan_ips");
+                String ip = ips != null && ips.length() > 0 ? ips.optString(0) : "";
+                StringBuilder bottom = new StringBuilder();
+                bottom.append("IP:").append(ip.length() == 0 ? "—" : ip)
+                        .append("   ").append(port > 0 ? ("端口:" + port + "   ") : "")
+                        .append("主机名:").append(s.optString("hostname", "—"))
+                        .append("   PIN:").append(Pin.get(MainActivity.this).plain());
+                mainBottom.setText(bottom.toString());
+
+                // 主区域：最新一条
+                JSONObject call = s.optJSONObject("last_call");
+                JSONObject msg = s.optJSONObject("last_message");
+                if (mainSeven != null) {
+                    mainSeven.setText(call == null ? "" : call.optString("number"));
                 }
-            });
-            if (!p2p && cfg.bool("p2p_enabled")) {
-                hdrSub.setText("主机名 " + hn + " · P2P 启动中…");
+                String callTs = call == null ? "" : call.optString("ts");
+                String msgTs = msg == null ? "" : msg.optString("ts");
+
+                if (call == null && msg == null) {
+                    setMainText("等待叫号…", null);
+                    return;
+                }
+                // yyyy-MM-dd HH:mm:ss 的字符串可以直接比大小
+                if (msg != null && msgTs.compareTo(callTs) >= 0) {
+                    setMainText(msg.optString("text"),
+                            new String[]{msg.optString("teacher")});
+                    return;
+                }
+                String phrase = call.optString("phrase");
+                if (phrase == null || phrase.length() == 0) {
+                    phrase = Api.composePhrase(Cfg.get(MainActivity.this).str("phrase"),
+                            call.optString("number"), call.optString("name"),
+                            call.optString("teacher"), call.optString("note"));
+                }
+                setMainText(phrase,
+                        new String[]{call.optString("name"), call.optString("teacher")});
             }
-        } catch (Throwable ignored) {
-        }
+        });
     }
 
-    // ------------------------------------------------------------ 权限 / Kiosk
-    private void requestPerms() {
+    /** 白底主区域写一段文字，把 greenWords（姓名、老师名）放大并染绿。 */
+    private void setMainText(String text, String[] greenWords) {
+        if (mainText == null) {
+            return;
+        }
+        String t = text == null ? "" : text;
+        if (t.length() == 0) {
+            t = "等待叫号…";
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder(t);
+        if (greenWords != null) {
+            for (String w : greenWords) {
+                if (w == null) {
+                    continue;
+                }
+                String word = w.trim();
+                if (word.length() == 0) {
+                    continue;
+                }
+                int from = 0;
+                while (true) {
+                    int at = t.indexOf(word, from);
+                    if (at < 0) {
+                        break;
+                    }
+                    sb.setSpan(new ForegroundColorSpan(NAME_GREEN), at, at + word.length(),
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new RelativeSizeSpan(NAME_SCALE), at, at + word.length(),
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    from = at + word.length();
+                }
+            }
+        }
+        mainText.setTypeface(Typeface.DEFAULT_BOLD);
+        mainText.setText(sb);
+        fitTextToView();
+    }
+
+    /**
+     * 让这段字**尽可能大地铺满屏幕**：二分找最大字号，塞得下就再大一点。
+     *
+     * <p>用 {@link android.text.StaticLayout} 实测换行后的总高度，
+     * 所以长句子会自动折成两三行、并且每行都用满宽度 —— 不用猜字号。
+     */
+    private void fitTextToView() {
+        final TextView tv = mainText;
+        if (tv == null) {
+            return;
+        }
+        tv.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    int w = tv.getWidth() - tv.getPaddingLeft() - tv.getPaddingRight();
+                    int h = tv.getHeight() - tv.getPaddingTop() - tv.getPaddingBottom();
+                    CharSequence cs = tv.getText();
+                    if (w <= 0 || h <= 0 || cs == null || cs.length() == 0) {
+                        return;
+                    }
+                    float sd = tv.getResources().getDisplayMetrics().scaledDensity;
+                    float extra = tv.getLineSpacingExtra();
+                    android.text.TextPaint paint = new android.text.TextPaint(tv.getPaint());
+                    paint.setTypeface(tv.getTypeface());
+                    float lo = 14f;
+                    float hi = 220f;
+                    float best = lo;
+                    for (int i = 0; i < 16; i++) {
+                        float mid = (lo + hi) / 2f;
+                        paint.setTextSize(mid * sd);
+                        android.text.StaticLayout sl = new android.text.StaticLayout(
+                                cs, paint, w, android.text.Layout.Alignment.ALIGN_NORMAL,
+                                1.0f, extra, false);
+                        if (sl.getHeight() <= h) {
+                            best = mid;
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    tv.setTextSize(best);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    // ================================================================ 断网告警
+    private final NetWatch.Listener netListener = new NetWatch.Listener() {
+        @Override
+        public void onNet(boolean online, boolean wifi, String detail) {
+            if (netWarn == null) {
+                return;
+            }
+            if (online) {
+                netWarn.setVisibility(View.GONE);
+            } else {
+                netWarn.setText("⚠ 已断网（" + detail + "）：本机叫号、语音、记录照常可用，"
+                        + "但浏览器现在连不上这台手机");
+                netWarn.setVisibility(View.VISIBLE);
+            }
+        }
+    };
+
+    // ==================================================================== 权限
+    public void requestPermsManually() {
+        requestPerms(true);
+    }
+
+    private void requestPerms(boolean force) {
         if (Build.VERSION.SDK_INT < 23) {
             return;
         }
@@ -279,60 +514,52 @@ public class MainActivity extends Activity {
                 != PackageManager.PERMISSION_GRANTED) {
             want.add("android.permission.POST_NOTIFICATIONS");
         }
-        if (!want.isEmpty()) {
-            requestPermissions(want.toArray(new String[0]), REQ_PERMS);
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == REQ_PERMS) {
-            boolean cam = checkSelfPermission(Manifest.permission.CAMERA)
-                    == PackageManager.PERMISSION_GRANTED;
-            boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED;
-            if (!cam || !mic) {
-                Ui.toast(this, "摄像头/麦克风权限被拒绝：叫号照常用，监控与对讲不可用");
+        if (want.isEmpty()) {
+            if (force) {
+                Ui.toast(this, "权限都齐了");
             }
+            return;
+        }
+        requestPermissions(want.toArray(new String[0]), REQ_PERMS);
+    }
+
+    /** 「设为主屏幕应用」：能直达就直达，不能就教用户点哪。 */
+    public void openHomeSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_HOME_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            new AlertDialog.Builder(this)
+                    .setTitle("设为主屏幕应用")
+                    .setMessage("系统设置里没有「主屏幕」直达入口，请手动走：\n\n"
+                            + "设置 → 应用（应用管理）→ 默认应用 → 主屏幕应用\n"
+                            + "→ 选「班级叫号器」\n\n"
+                            + "设好后：开机、按 Home 都会回到叫号界面。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+        } catch (Exception e) {
+            Ui.toast(this, "打不开系统设置，请手动设置默认桌面");
         }
     }
 
-    /** 如果开了 Kiosk 且已经有设备所有者权限，进入锁定任务模式。 */
     private void maybeKiosk() {
         try {
             if (!Cfg.get(this).bool("kiosk_enabled")) {
                 return;
             }
-            String kind = Priv.kind(this);
-            if ("none".equals(kind)) {
+            if ("none".equals(Priv.kind(this))) {
                 return;
             }
             if (Build.VERSION.SDK_INT >= 21) {
                 startLockTask();
             }
         } catch (Throwable ignored) {
-        }
-    }
-
-    /** 打开「默认应用 → 主屏幕」让用户把本 App 设成桌面。 */
-    public void openHomeSettings() {
-        try {
-            Intent i = new Intent(Settings.ACTION_HOME_SETTINGS);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Exception e) {
-            try {
-                Intent i = new Intent(Settings.ACTION_SETTINGS);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-                new AlertDialog.Builder(this).setTitle("设为主屏幕应用")
-                        .setMessage("系统设置里没有直接的「主屏幕」入口，请到：\n"
-                                + "设置 → 应用 → 默认应用 → 主屏幕应用，选「班级叫号器」。")
-                        .setPositiveButton("知道了", null).show();
-            } catch (Exception ignored) {
-                Ui.toast(this, "打不开系统设置，请手动设置默认桌面");
-            }
         }
     }
 }

@@ -25,8 +25,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.1.2";
-    public static final String VERSION_CODE = "3";
+    public static final String VERSION_NAME = "0.2.0";
+    public static final String VERSION_CODE = "4";
 
     private static Context app;
     private static Api api;
@@ -38,11 +38,32 @@ public final class Core {
         if (app == null) {
             app = ctx.getApplicationContext();
         }
-        Cfg.get(app);
-        Store.get(app);
-        Pin.get(app);
-        Speaker.get(app);
-        Tls.init(app);
+        // 一个一个来：任何一环在老设备上初始化失败，都不能让 App 起不来
+        try {
+            Cfg.get(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "配置初始化失败", e);
+        }
+        try {
+            Store.get(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "数据库初始化失败", e);
+        }
+        try {
+            Pin.get(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "PIN 初始化失败", e);
+        }
+        try {
+            Speaker.get(app);       // 系统 TTS 在个别老 ROM 上会抛异常
+        } catch (Throwable e) {
+            Log.w(TAG, "语音初始化失败", e);
+        }
+        try {
+            Tls.init(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "TLS 初始化失败", e);
+        }
     }
 
     public static synchronized void start(Context ctx) {

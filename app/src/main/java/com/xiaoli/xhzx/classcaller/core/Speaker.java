@@ -201,15 +201,42 @@ public final class Speaker {
     @SuppressWarnings("unchecked")
     private void run(Job job) {
         java.util.Map<String, Object> cfg = job.cfg;
+        prepareAudio(cfg);
         if (job.prompt) {
             promptSound(cfg);
-        }
-        if (boolOf(cfg.get("volume_enabled"))) {
-            setMusicVolume(intOf(cfg.get("volume"), 100));
         }
         int times = Math.max(1, Math.min(10, intOf(cfg.get("play_count"), 1)));
         for (int i = 0; i < times; i++) {
             speakOnce(job.text, cfg, i == 0);
+        }
+    }
+
+    /**
+     * 播报前的音频准备。
+     *
+     * <p>实测（联想 TB310FU / 安卓 16）：媒体流可能是 **muted**、音量也可能是 0，
+     * 这时就算语音合成成功也不会有声音。所以每次都先解除静音；
+     * 开了「叫号时切换系统音量」就按设置值，否则至少保证音量不是 0。
+     */
+    private void prepareAudio(java.util.Map<String, Object> cfg) {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 23 && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                Store.get(ctx).log("tts.unmute", "媒体流之前是静音的，已解除");
+            }
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            if (boolOf(cfg.get("volume_enabled"))) {
+                setMusicVolume(ctx, intOf(cfg.get("volume"), 100));
+            } else if (cur <= Math.max(1, max / 20)) {
+                setMusicVolume(ctx, 70);
+                Store.get(ctx).log("tts.volume", "音量太低（" + cur + "/" + max + "），已临时调到 70%");
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -228,12 +255,16 @@ public final class Speaker {
                 Log.w(TAG, "在线合成异常", e);
             }
             if (mp3 != null) {
+                Store.get(ctx).log("tts.edge", "在线语音合成成功：" + (mp3.length() / 1024) + " KB");
                 if (notify) {
                     notifyStart(text);
                 }
                 if (playFile(mp3)) {
                     return;
                 }
+                Store.get(ctx).log("tts.edge", "在线语音播放失败，改用系统语音");
+            } else {
+                Store.get(ctx).log("tts.edge", "在线语音合成失败（没网/被墙/接口变了），改用系统语音");
             }
         }
         // 离线：系统 TTS
@@ -333,6 +364,9 @@ public final class Speaker {
     // ------------------------------------------------------------ 系统 TTS
     private void speakSystem(String text, String voice, int rate) {
         if (!ttsReady || tts == null) {
+            Store.get(ctx).log("tts.none",
+                    "这台设备没有可用的系统语音引擎（也没装中文语音包），"
+                            + "在线语音又没成功 —— 所以只有横幅和记录，没有声音");
             Log.w(TAG, "系统 TTS 不可用：" + ttsError);
             return;
         }

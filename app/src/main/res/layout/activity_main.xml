@@ -1,92 +1,220 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  一屏三态：
+    1) 启动页（「科技改变生活」/「班级叫号器正在启动」/ 转圈 / 进度小字）
+    2) 极简主界面 —— 整屏只显示「最新的一条」：
+         叫号语 或 老师的文本消息，谁新显示谁；
+         其中「姓名」「老师名称」用绿色大字突出；
+         最下面一行小字：IP / 主机名 / PIN
+         右上角只有「设置」
+    3) 二级页（设置 / 名条 / 监控 / 日志），顶部带「← 返回」
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@color/bg">
+    android:background="#FFFFFF">
 
-    <!-- 顶栏 -->
+    <!-- ======================= 1. 启动页 ======================= -->
     <LinearLayout
+        android:id="@+id/screen_splash"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:background="@color/brand"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingLeft="14dp"
-        android:paddingRight="10dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp">
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingLeft="32dp"
+        android:paddingRight="32dp">
 
-        <LinearLayout
-            android:layout_width="0dp"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:letterSpacing="0.12"
+            android:text="科技改变生活"
+            android:textColor="#FFFFFF"
+            android:textSize="34sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:letterSpacing="0.06"
+            android:text="班级叫号器正在启动"
+            android:textColor="#D8E2FB"
+            android:textSize="16sp" />
+
+        <ProgressBar
+            android:id="@+id/splash_spinner"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginTop="30dp"
+            android:indeterminate="true"
+            android:indeterminateTint="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/splash_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:text="正在准备…"
+            android:textColor="#C7D6FA"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- ======================= 2. 极简主界面 ======================= -->
+    <LinearLayout
+        android:id="@+id/screen_main"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FFFFFF"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- 右上角只有设置按钮 -->
+        <LinearLayout
+            android:id="@+id/main_topbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="right|center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="16dp"
+            android:paddingTop="12dp"
+            android:paddingRight="16dp"
+            android:paddingBottom="2dp">
 
             <TextView
+                android:id="@+id/main_settings_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="班级叫号器"
+                android:background="@drawable/bg_btn_pill"
+                android:paddingLeft="18dp"
+                android:paddingTop="8dp"
+                android:paddingRight="18dp"
+                android:paddingBottom="8dp"
+                android:text="设置"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- 断网告警条 -->
+        <TextView
+            android:id="@+id/net_warn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="16dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginRight="16dp"
+            android:background="@color/warn"
+            android:gravity="center_vertical"
+            android:paddingLeft="14dp"
+            android:paddingTop="6dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="6dp"
+            android:text="⚠ 已断网：本机叫号仍然可用，但浏览器暂时连不上"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- ============ 上 80%：叫到的学号（七段数码管，自己撑满） ============ -->
+        <com.xiaoli.xhzx.classcaller.ui.SevenSegView
+            android:id="@+id/main_seven"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="4"
+            android:paddingLeft="20dp"
+            android:paddingTop="2dp"
+            android:paddingRight="20dp"
+            android:paddingBottom="2dp" />
+
+        <!-- ============ 下 20%：叫号语 / 老师发的消息（姓名与老师名绿色加大） ============ -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:paddingLeft="24dp"
+            android:paddingTop="4dp"
+            android:paddingRight="24dp"
+            android:paddingBottom="4dp">
+
+            <TextView
+                android:id="@+id/main_text"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="left|center_vertical"
+                android:lineSpacingExtra="4dp"
+                android:text="等待叫号…"
+                android:textColor="@color/text"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+
+        <!-- 底部一行小字：IP / 主机名 / PIN -->
+        <TextView
+            android:id="@+id/main_bottom_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingLeft="24dp"
+            android:paddingTop="2dp"
+            android:paddingRight="24dp"
+            android:paddingBottom="12dp"
+            android:text="IP:—   主机名:—   PIN:—"
+            android:textColor="@color/text_dim"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <!-- ======================= 3. 二级页 ======================= -->
+    <LinearLayout
+        android:id="@+id/screen_secondary"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/secondary_topbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/brand"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="10dp"
+            android:paddingTop="10dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="10dp">
+
+            <TextView
+                android:id="@+id/secondary_back"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_btn_pill"
+                android:paddingLeft="16dp"
+                android:paddingTop="8dp"
+                android:paddingRight="16dp"
+                android:paddingBottom="8dp"
+                android:text="← 返回"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/secondary_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="14dp"
+                android:layout_weight="1"
+                android:text="设置"
                 android:textColor="#FFFFFF"
                 android:textSize="17sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/hdr_sub"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="正在启动…"
-                android:textColor="#D8E2FB"
-                android:textSize="12sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/hdr_pin"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingLeft="10dp"
-            android:paddingRight="10dp"
-            android:text="PIN —"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+        <FrameLayout
+            android:id="@+id/secondary_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
     </LinearLayout>
-
-    <!-- 断网告警条：没网时出现，提示「叫号还能用，浏览器连不上」 -->
-    <TextView
-        android:id="@+id/net_warn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/warn"
-        android:gravity="center_vertical"
-        android:paddingLeft="14dp"
-        android:paddingRight="14dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
-        android:text="⚠ 已断网：本机叫号仍然可用，但浏览器暂时连不上"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
-    <!-- 选项卡 -->
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#FFFFFF"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/tabs"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingLeft="6dp"
-            android:paddingRight="6dp" />
-    </HorizontalScrollView>
-
-    <FrameLayout
-        android:id="@+id/content"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
-</LinearLayout>
+</FrameLayout>

@@ -225,6 +225,58 @@ public class SettingsTab {
                         }
                     }
                 });
+        ((Button) root.findViewById(R.id.btn_test_tts)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        testTts();
+                    }
+                });
+        ((Button) root.findViewById(R.id.btn_perms)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).requestPermsManually();
+                        }
+                    }
+                });
+        ((Button) root.findViewById(R.id.btn_home)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).openHomeSettings();
+                        }
+                    }
+                });
+        ((Button) root.findViewById(R.id.btn_goto_roster)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).gotoSecondary("roster");
+                        }
+                    }
+                });
+        ((Button) root.findViewById(R.id.btn_goto_monitor)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).gotoSecondary("monitor");
+                        }
+                    }
+                });
+        ((Button) root.findViewById(R.id.btn_goto_logs)).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (a instanceof MainActivity) {
+                            ((MainActivity) a).gotoSecondary("logs");
+                        }
+                    }
+                });
         ((Button) root.findViewById(R.id.btn_diag)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -666,6 +718,69 @@ public class SettingsTab {
                         }).start();
                     }
                 });
+    }
+
+    /** 权限状态：设置页顶部那行字。 */
+    public void refreshPermState() {
+        android.widget.TextView tv = (android.widget.TextView) root.findViewById(R.id.perm_state);
+        if (tv == null) {
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 23) {
+            tv.setText("系统是 Android 5.x/6.x 之前的版本：权限在安装时就给全了，无需申请。");
+            return;
+        }
+        boolean cam = a.checkSelfPermission(android.Manifest.permission.CAMERA)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean mic = a.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        StringBuilder sb = new StringBuilder();
+        sb.append("摄像头：").append(cam ? "已授权" : "未授权");
+        sb.append("　麦克风：").append(mic ? "已授权" : "未授权");
+        if (!cam || !mic) {
+            sb.append("\n没授权时叫号照常可用，只是浏览器看不到画面、听不到声音。");
+        }
+        tv.setText(sb.toString());
+    }
+
+    /** 试听：走一遍和叫号完全相同的语音链路，把每一环的结果说清楚。 */
+    private void testTts() {
+        Ui.toast(a, "正在合成并播放…（在线语音需要几秒）");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder sb = new StringBuilder();
+                try {
+                    org.json.JSONObject r = com.xiaoli.xhzx.classcaller.Core.api(a)
+                            .dispatch("diag.tts", new org.json.JSONObject()
+                                    .put("play", true)
+                                    .put("text", "请12号张三到王老师办公室"), true);
+                    sb.append("在线语音：").append(r.optBoolean("edge_ok") ? "成功" : "失败")
+                            .append("（").append(r.optLong("edge_ms")).append(" ms，")
+                            .append(r.optLong("edge_bytes") / 1024).append(" KB）\n");
+                    boolean sys = r.optBoolean("system_tts_ready");
+                    sb.append("系统语音引擎：").append(sys ? "可用" : "不可用");
+                    String err = r.optString("system_error");
+                    if (!sys && err.length() > 0) {
+                        sb.append("\n  ").append(err);
+                    }
+                    if (!r.optBoolean("edge_ok") && !sys) {
+                        sb.append("\n\n结论：这台设备既没有系统语音引擎、在线语音也没成功，"
+                                + "所以只有画面没有声音。\n办法：① 让设备能上网（在线语音）；"
+                                + "② 或安装任意一个中文语音合成引擎（如「讯飞语记」「Google 文字转语音」）。");
+                    }
+                } catch (Throwable e) {
+                    sb.append("自测失败：").append(e.getMessage());
+                }
+                final String msg = sb.toString();
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        Ui.alert(a, "语音自测", msg);
+                    }
+                });
+            }
+        }).start();
     }
 
     // ---------------------------------------------------------------- 一键自检
