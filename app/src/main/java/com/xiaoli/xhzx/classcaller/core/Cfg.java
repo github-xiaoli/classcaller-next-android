@@ -59,7 +59,7 @@ public final class Cfg {
         d.put("device_code", "");
         d.put("device_registered", false);
         d.put("signal_url", "wss://signal.xhzx.qzz.io");
-        d.put("remote_url", "https://classcaller.pages.dev");
+        d.put("remote_url", "https://classcaller.xhzx.qzz.io");   // 新版遥控页（Pages: classcaller-next）
         d.put("p2p_enabled", true);
         // ---------- 监控（摄像头） ----------
         d.put("camera_index", 0);

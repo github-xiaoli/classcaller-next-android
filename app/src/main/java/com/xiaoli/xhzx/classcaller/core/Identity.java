@@ -100,7 +100,7 @@ public final class Identity {
     public static String deviceName(Context ctx) {
         String n = Cfg.get(ctx).str("device_name");
         if (n == null || n.length() == 0) {
-            n = Build.MODEL + " 教室手机";
+            n = Build.MODEL + " 设备";
         }
         return n;
     }

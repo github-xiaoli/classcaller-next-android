@@ -1,5 +1,20 @@
 # 更新记录
 
+## v0.2.6
+
+- **新版遥控网页上线**：<https://classcaller.xhzx.qzz.io/>（Cloudflare Pages 项目 `classcaller-next`，
+  与老的 `classcaller.pages.dev` 并存，老的没动）。发布用 `python tools/deploy_pages.py`。
+- **网页清理**：`内网服务 / 监控和远控 / 软件升级` 三页**先隐藏起来**（页面代码留着，
+  去掉 `static/local.css` 里那几条规则就能恢复）；设置页路由收窄成只有「个性化」。
+- **措辞统一**：全站「教室电脑 / 教室手机」→「设备」（App 内同理）。
+- **网页可改「组织名称」**（个性化里），改完网页标题、顶栏、本机叫号屏同步。
+- **修**：主界面学号被上边「组织名称/设置」压住、右边被切；叫号语被压到底部小字上显示不全。
+  现在数码管留 6% 余量、学号区/文字区按 78%:22% 分配、文字自适应上限 64sp。
+- **修**：信令长连每几十秒掉一次（OkHttp 的 WS 控制帧 ping 被 Cloudflare 丢掉，
+  三次 pong 之后就自己掐连接）。改用协议自己的 JSON ping/pong 心跳，55 秒无 pong 主动重连。
+- **修**：局域网登录 Cookie 重启后失效（`lan_token` 之前被 `Cfg.update` 丢掉）。
+- 新增 HTTP 端点 `POST /api/sound/upload`（网页上传自定义提示音走 multipart，实测通过）。
+
 ## v0.2.5
 
 - **修**：每次启动都弹系统「应用已固定」对话框。原因：Kiosk 的锁定任务白名单写错了对象

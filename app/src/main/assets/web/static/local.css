@@ -1,4 +1,7 @@
-/* 由 tools/build_web.py 生成：安卓版隐藏未迁移的入口 */
+/* 由 tools/patch_web_post.py 生成：隐藏安卓版用不到的入口 */
 .app-item[href="/files"],
 .app-item[href="/remote"],
 .app-item[href="/devices"] { display: none !important; }
+.app-item[href="/settings/network"] { display: none !important; }
+.app-item[href="/settings/control"] { display: none !important; }
+.app-item[href="/settings/update"] { display: none !important; }

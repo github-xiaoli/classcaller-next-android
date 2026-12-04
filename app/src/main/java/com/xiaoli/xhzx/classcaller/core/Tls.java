@@ -59,7 +59,7 @@ public final class Tls {
             client = base(factory, merged).build();
             wsClient = base(factory, merged)
                     .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)   // WebSocket 要长连
-                    .pingInterval(25, java.util.concurrent.TimeUnit.SECONDS)
+                    .pingInterval(0, java.util.concurrent.TimeUnit.SECONDS)
                     .build();
         } catch (Exception e) {
             Log.w(TAG, "自定义信任链失败，退回系统默认", e);

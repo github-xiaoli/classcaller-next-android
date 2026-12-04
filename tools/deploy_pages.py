@@ -1,0 +1,71 @@
+"""把「遥控端网页」发布到 Cloudflare Pages（classcaller-next → classcaller.xhzx.qzz.io）。
+
+用法：
+    python tools/deploy_pages.py
+
+做三件事：
+1. 从 APK 里的 assets/web 复制一份，把 config.js 改成 CC_REMOTE=true（浏览器走 P2P）；
+2. 跑 tools/patch_web_post.py（组织名称 / 隐藏本机侧设置页 / 措辞统一）；
+3. 用 wrangler 发布到 Pages 项目 `classcaller-next`，自定义域名 classcaller.xhzx.qzz.io。
+
+需要的环境变量（或放在桌面已有那两个文件里，本脚本会自动读）：
+    CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
+"""
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(ROOT, "app", "src", "main", "assets", "web")
+OUT = os.path.join(ROOT, "dist", "web-remote")
+PROJECT = "classcaller-next"
+DOMAIN = "classcaller.xhzx.qzz.io"
+
+CONFIG_JS = '''/* 由 tools/deploy_pages.py 生成：远端版（浏览器 == 遥控端，命令走 P2P 数据通道） */
+window.CC_REMOTE = true;
+window.CC_SIGNAL = "wss://signal.xhzx.qzz.io";
+'''
+
+
+def prepare() -> None:
+    if os.path.isdir(OUT):
+        shutil.rmtree(OUT)
+    shutil.copytree(WEB, OUT)
+    with io.open(os.path.join(OUT, "static", "config.js"), "w", encoding="utf-8",
+                 newline="") as f:
+        f.write(CONFIG_JS)
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "patch_web_post.py"), OUT],
+                   check=True)
+    n = sum(len(files) for _d, _s, files in os.walk(OUT))
+    print("远端版产物：%s（%d 个文件）" % (OUT, n))
+
+
+def deploy() -> None:
+    env = dict(os.environ)
+    if not env.get("CLOUDFLARE_API_TOKEN"):
+        p = os.path.join(os.path.expanduser("~"), "Desktop", "cf_api_token.txt")
+        if os.path.isfile(p):
+            env["CLOUDFLARE_API_TOKEN"] = io.open(p, "rb").read().decode("utf-8-sig").strip()
+    if not env.get("CLOUDFLARE_ACCOUNT_ID"):
+        p = os.path.join(os.path.expanduser("~"), "Desktop", "cloudflare密钥.txt")
+        if os.path.isfile(p):
+            for line in io.open(p, encoding="utf-8-sig"):
+                if "账户 ID" in line or "账户ID" in line:
+                    env["CLOUDFLARE_ACCOUNT_ID"] = line.split(":")[-1].split("：")[-1].strip()
+                    break
+    if not env.get("CLOUDFLARE_API_TOKEN") or not env.get("CLOUDFLARE_ACCOUNT_ID"):
+        raise SystemExit("缺少 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
+    cmd = ["npx", "--yes", "wrangler@3.114.0", "pages", "deploy", OUT,
+           "--project-name=" + PROJECT, "--branch=main", "--commit-dirty=true"]
+    print("发布中：", " ".join(cmd))
+    subprocess.run(cmd, check=True, env=env, shell=(os.name == "nt"))
+    print("完成。地址：https://%s/" % DOMAIN)
+
+
+if __name__ == "__main__":
+    prepare()
+    deploy()

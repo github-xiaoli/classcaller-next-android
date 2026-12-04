@@ -325,6 +325,43 @@ public final class LocalHttp {
                         "Content-Disposition: attachment; filename=\"classcaller-device.txt\"");
                 return;
             }
+            // ---- 提示音上传：网页用 multipart 往这里 POST（不是 RPC，因为文件是二进制的）----
+            if ("/api/sound/upload".equals(path) && "POST".equals(method)) {
+                if (Cfg.get(ctx).bool("pin_required_lan") && !local && !authed(headers)) {
+                    sendJson(sock, 401, err("need_login", "需要先输入 PIN 码"), null);
+                    return;
+                }
+                try {
+                    String ct = headers.get("content-type");
+                    String fname;
+                    byte[] data;
+                    int sep = ct == null ? -1 : ct.indexOf("boundary=");
+                    if (sep < 0) {
+                        sendJson(sock, 400, err("bad_request", "不是 multipart 上传"), null);
+                        return;
+                    }
+                    String boundary = ct.substring(sep + 9).trim();
+                    if (boundary.startsWith("\"") && boundary.endsWith("\"")) {
+                        boundary = boundary.substring(1, boundary.length() - 1);
+                    }
+                    Object[] part = multipartFile(body, boundary);
+                    if (part == null) {
+                        sendJson(sock, 400, err("bad_request", "没找到文件内容"), null);
+                        return;
+                    }
+                    fname = (String) part[0];
+                    data = (byte[]) part[1];
+                    JSONObject in = new JSONObject();
+                    in.put("name", fname);
+                    in.put("data", android.util.Base64.encodeToString(data,
+                            android.util.Base64.NO_WRAP));
+                    JSONObject r = Core.api(ctx).dispatch("sound.upload", in, local);
+                    sendJson(sock, 200, r, null);
+                } catch (Throwable e) {
+                    sendJson(sock, 500, err("upload_failed", String.valueOf(e.getMessage())), null);
+                }
+                return;
+            }
             if ("/plain".equals(path)) {
                 sendText(sock, 200, "text/html; charset=utf-8",
                         "<meta charset=utf-8><h3>服务正常</h3><p>端口 " + port
@@ -536,6 +573,63 @@ public final class LocalHttp {
             + "document.getElementById('pin').select();}})"
             + ".catch(function(e){m.textContent='连不上设备：'+e;b.disabled=false;});};})();"
             + "</script></body></html>";
+
+
+    /**
+     * 从 multipart/form-data 里抠出第一个文件：返回 {文件名, 字节}。
+     *
+     * <p>只做最小可用解析（表单只有一两个字段），不引第三方库。
+     */
+    private static Object[] multipartFile(byte[] body, String boundary) {
+        if (body == null || body.length == 0 || boundary == null || boundary.length() == 0) {
+            return null;
+        }
+        String marker = "--" + boundary;
+        int pos = indexOf(body, marker.getBytes(), 0);
+        while (pos >= 0) {
+            int headStart = pos + marker.length();
+            int headEnd = indexOf(body, "\r\n\r\n".getBytes(), headStart);
+            if (headEnd < 0) {
+                break;
+            }
+            String head = new String(body, headStart, headEnd - headStart,
+                    java.nio.charset.Charset.forName("UTF-8"));
+            String name = "";
+            int fi = head.indexOf("filename=\"");
+            if (fi >= 0) {
+                int s2 = fi + 10;
+                int e2 = head.indexOf('"', s2);
+                if (e2 > s2) {
+                    name = head.substring(s2, e2);
+                }
+            }
+            int dataStart = headEnd + 4;
+            int dataEnd = indexOf(body, ("\r\n" + marker).getBytes(), dataStart);
+            if (dataEnd < 0) {
+                dataEnd = body.length;
+            }
+            if (name.length() > 0 && dataEnd > dataStart) {
+                byte[] data = new byte[dataEnd - dataStart];
+                System.arraycopy(body, dataStart, data, 0, data.length);
+                return new Object[]{name, data};
+            }
+            pos = indexOf(body, marker.getBytes(), dataEnd);
+        }
+        return null;
+    }
+
+    private static int indexOf(byte[] hay, byte[] needle, int from) {
+        outer:
+        for (int i = Math.max(0, from); i <= hay.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
+    }
 
     private void sendJson(Socket sock, int status, JSONObject obj, String extraHeader) throws IOException {
         sendText(sock, status, "application/json; charset=utf-8", obj.toString(), extraHeader);

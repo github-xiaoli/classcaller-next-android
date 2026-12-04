@@ -93,12 +93,14 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="5">
+            android:layout_weight="78">
 
             <com.xiaoli.xhzx.classcaller.ui.SevenSegView
                 android:id="@+id/main_seven"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+                android:layout_height="match_parent"
+                android:paddingTop="34dp"
+                android:paddingBottom="6dp" />
 
             <!-- 左上角：组织名称（网页上可以改） -->
             <TextView
@@ -153,11 +155,11 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_weight="22"
             android:paddingLeft="24dp"
-            android:paddingTop="4dp"
+            android:paddingTop="2dp"
             android:paddingRight="24dp"
-            android:paddingBottom="4dp">
+            android:paddingBottom="2dp">
 
             <TextView
                 android:id="@+id/main_text"
@@ -165,7 +167,9 @@
                 android:layout_height="match_parent"
                 android:ellipsize="end"
                 android:gravity="left|center_vertical"
-                android:lineSpacingExtra="4dp"
+                android:includeFontPadding="false"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="3"
                 android:text="等待叫号…"
                 android:textColor="@color/text"
                 android:textSize="30sp"

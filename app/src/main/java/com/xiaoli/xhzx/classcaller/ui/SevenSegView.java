@@ -99,8 +99,8 @@ public class SevenSegView extends View {
         }
 
         int n = text.length();
-        float availW = vw * 0.98f;
-        float availH = vh * 0.99f;      // 边界尽量顶满（学号要占满屏幕）
+        float availW = vw * 0.94f;
+        float availH = vh * 0.94f;      // 留一点余量，别顶到边、也别压到上面的组织名/设置按钮
         // 高度受限 / 宽度受限，取小的那个
         float hByHeight = availH;
         float hByWidth = availW / (n * CELL_W + (n - 1) * GAP);

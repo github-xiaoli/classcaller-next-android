@@ -106,6 +106,8 @@ public final class RtcHost {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private List<PeerConnection.IceServer> iceServers = new ArrayList<PeerConnection.IceServer>();
     private long pingTimer = 0;
+    /** 最近一次收到 pong 的时间：用来发现「连接看着还在、其实已经死了」。 */
+    private volatile long lastPong = 0;
 
     private RtcHost(Context ctx) {
         this.ctx = ctx;
@@ -298,6 +300,7 @@ public final class RtcHost {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
                     error = "";
+                    lastPong = System.currentTimeMillis();
                     Store.get(ctx).log("p2p.signal", "已连接信令，房间 " + Identity.hostname(ctx));
                 }
 
@@ -366,8 +369,17 @@ public final class RtcHost {
         r[0] = new Runnable() {
             @Override
             public void run() {
+                // 55 秒没收到 pong 就当长连已死：主动重连（比等系统超时快得多）
+                long now = System.currentTimeMillis();
+                if (lastPong > 0 && now - lastPong > 55000) {
+                    Store.get(ctx).log("p2p.retry", "信令心跳超时（"
+                            + ((now - lastPong) / 1000) + " 秒无 pong），重连");
+                    closeWs();
+                    scheduleReconnect();
+                    return;
+                }
                 sendSignal("{\"type\":\"ping\",\"t\":" + (System.currentTimeMillis() / 1000) + "}");
-                pingTimer = System.currentTimeMillis();
+                pingTimer = now;
                 if (running && ctrl != null) {
                     ctrl.postDelayed(r[0], 20000);
                 }
@@ -411,6 +423,7 @@ public final class RtcHost {
             return;
         }
         if ("pong".equals(type) || "host-join".equals(type)) {
+            lastPong = System.currentTimeMillis();
             return;
         }
         if ("viewer-join".equals(type)) {
@@ -932,7 +945,7 @@ public final class RtcHost {
         }
 
         if (Pin.get(ctx).blocked()) {
-            sendErr(peer, reqId, "external_blocked", "外部访问已关闭，请到教室手机本机重新开启");
+            sendErr(peer, reqId, "external_blocked", "外部访问已关闭，请到设备本机重新开启");
             return;
         }
         if (!ALLOWED_BEFORE_AUTH.contains(cmd) && !peer.authorized) {

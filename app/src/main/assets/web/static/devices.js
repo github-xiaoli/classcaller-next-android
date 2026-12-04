@@ -38,7 +38,7 @@
   }
 
   /* 设备表和管理密码都在 Cloudflare 上：这里直接连云端 REST，
-     不需要先跟教室电脑建立 P2P 连接。 */
+     不需要先跟设备建立 P2P 连接。 */
   function cloudBase() {
     // config.js 里的 CC_SIGNAL 是 wss:// 的信令地址，取 HTTPS 的 REST 要换协议
     let u = window.CC_SIGNAL || "https://signal.xhzx.qzz.io";
@@ -97,7 +97,7 @@
     main.innerHTML =
       '<section class="panel" style="max-width:420px;margin:40px auto">' +
       "<h2>设备管理</h2>" +
-      '<p class="hint">这个页面需要管理密码。密码在教室电脑的「设置 → 内网服务」里。</p>' +
+      '<p class="hint">这个页面需要管理密码。密码在设备的「设置 → 内网服务」里。</p>' +
       '<div class="cc-row" style="margin-top:12px">' +
       '<span class="cc-row-label">管理密码</span>' +
       '<input id="dev-pw" type="password" maxlength="64" placeholder="请输入管理密码" />' +

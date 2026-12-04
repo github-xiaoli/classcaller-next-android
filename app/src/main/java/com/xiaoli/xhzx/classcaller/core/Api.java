@@ -62,7 +62,7 @@ public final class Api {
         String c = cmd == null ? "" : cmd;
         JSONObject p = payload == null ? new JSONObject() : payload;
         if (LOCAL_ONLY.contains(c) && !local) {
-            throw new ApiError("这个操作只能在教室手机本机上做", "local_only", 403);
+            throw new ApiError("这个操作只能在设备本机上做", "local_only", 403);
         }
         try {
             if ("status".equals(c)) {
