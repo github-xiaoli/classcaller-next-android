@@ -248,6 +248,23 @@ public final class Protect {
                 }
             }
 
+            // —— 屏幕方向：教室平板几乎都是横着挂/摆，锁成横向（API 28+ 才能写系统设置）——
+            if (opt.optBoolean("forceLandscape", true) && Build.VERSION.SDK_INT >= 28) {
+                try {
+                    dpm.setSystemSetting(admin, android.provider.Settings.System.ACCELEROMETER_ROTATION, "0");
+                    done.put("关闭自动旋转", true);
+                } catch (Throwable e) {
+                    failed.put("关闭自动旋转：" + e.getMessage());
+                }
+                try {
+                    // 0=0度 1=90度 2=180度 3=270度；1 就是横屏
+                    dpm.setSystemSetting(admin, android.provider.Settings.System.USER_ROTATION, "1");
+                    done.put("锁定横屏", true);
+                } catch (Throwable e) {
+                    failed.put("锁定横屏：" + e.getMessage());
+                }
+            }
+
             if (volumeLock) {
                 try {
                     dpm.setMasterVolumeMuted(admin, false);

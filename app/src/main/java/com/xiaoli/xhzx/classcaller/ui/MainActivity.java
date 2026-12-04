@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Core.ensure(this);
         setContentView(R.layout.activity_main);
+        forceLandscape();
         keepScreenOn();
 
         screenSplash = findViewById(R.id.screen_splash);
@@ -155,6 +156,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        forceLandscape();
+        dismissKeyguard();
         handler.removeCallbacks(poll);
         handler.post(poll);
         try {
@@ -443,17 +446,42 @@ public class MainActivity extends Activity {
      * 想彻底禁止锁屏（连推电源键都不回锁屏），要靠设备所有者里的
      * {@code setKeyguardDisabled + setMaximumTimeToLock(0)}，见 docs/提权与设备保护.md。
      */
+    /** 叫号屏固定横屏：某些机型开机瞬间是竖的，会被系统「信箱化」成上一条 + 下边全黑。 */
+    private void forceLandscape() {
+        try {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void keepScreenOn() {
         try {
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            // FLAG_DISMISS_KEYGUARD 对「滑动解锁」这种**非安全**锁屏有效：本页一显示就把锁屏顶掉。
+            // （设了 PIN/图案的安全锁屏它顶不掉，那种只能靠设备所有者 setKeyguardDisabled。）
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    | android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
             if (Build.VERSION.SDK_INT >= 27) {
                 setShowWhenLocked(true);
                 setTurnScreenOn(true);
-            } else {
-                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                        | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        | android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+            }
+            dismissKeyguard();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 8.0+ 用官方接口再请求一次「把锁屏收起来」（非安全锁屏会直接消失）。 */
+    private void dismissKeyguard() {
+        try {
+            if (Build.VERSION.SDK_INT < 26) {
+                return;
+            }
+            android.app.KeyguardManager km =
+                    (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) {
+                km.requestDismissKeyguard(this, null);
             }
         } catch (Throwable ignored) {
         }
