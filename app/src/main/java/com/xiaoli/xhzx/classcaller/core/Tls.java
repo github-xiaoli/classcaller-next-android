@@ -33,6 +33,7 @@ public final class Tls {
     private static final int[] RAW = {R.raw.isrgrootx1};
 
     private static OkHttpClient client;
+    private static OkHttpClient wsClient;
     private static SSLSocketFactory factory;
     private static X509TrustManager trustManager;
 
@@ -55,26 +56,44 @@ public final class Tls {
             factory = sc.getSocketFactory();
             trustManager = merged;
 
-            client = new OkHttpClient.Builder()
-                    .sslSocketFactory(factory, merged)
-                    .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)   // 信令要长连
-                    .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            client = base(factory, merged).build();
+            wsClient = base(factory, merged)
+                    .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)   // WebSocket 要长连
                     .pingInterval(25, java.util.concurrent.TimeUnit.SECONDS)
-                    .retryOnConnectionFailure(true)
                     .build();
         } catch (Exception e) {
             Log.w(TAG, "自定义信任链失败，退回系统默认", e);
             client = new OkHttpClient.Builder()
+                    .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+            wsClient = new OkHttpClient.Builder()
                     .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
                     .build();
         }
     }
 
+    /** 普通 HTTPS/REST 用：有超时，卡住不会把线程占死。 */
     public static OkHttpClient client(Context ctx) {
         init(ctx);
         return client;
+    }
+
+    /** WebSocket 信令用：读超时必须关掉，否则空闲几十秒就被掐断。 */
+    public static OkHttpClient wsClient(Context ctx) {
+        init(ctx);
+        return wsClient != null ? wsClient : client;
+    }
+
+    private static okhttp3.OkHttpClient.Builder base(javax.net.ssl.SSLSocketFactory sf,
+                                                     X509TrustManager tm) {
+        return new okhttp3.OkHttpClient.Builder()
+                .sslSocketFactory(sf, tm)
+                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true);
     }
 
     private static X509TrustManager pick(TrustManagerFactory tmf) {

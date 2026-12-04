@@ -129,7 +129,7 @@ public final class RtcHost {
         ctrlThread = new HandlerThread("rtc-ctrl");
         ctrlThread.start();
         ctrl = new Handler(ctrlThread.getLooper());
-        client = Tls.client(ctx);
+        client = Tls.wsClient(ctx);
         startPing();
         connect();
         Store.get(ctx).log("p2p.start", "P2P 主机启动");
@@ -155,14 +155,7 @@ public final class RtcHost {
     public JSONObject statusJson() {
         JSONObject o = new JSONObject();
         try {
-            // 顺手申领一次主机名（失败了也能告诉界面原因）
-            String hostname = Cfg.get(ctx).str("hostname");
-            if (hostname == null || hostname.length() == 0) {
-                try {
-                    Identity.reclaim(ctx);
-                } catch (Exception ignored) {
-                }
-            }
+            // 注意：这里**不做网络请求**（界面会定时调它），申领主机名由显式操作触发
             o.put("enabled", running);
             o.put("connected", anyChannelOpen());
             o.put("peers", peers.size());
