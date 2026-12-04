@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private FrameLayout content;
     private TextView hdrSub;
     private TextView hdrPin;
+    private TextView netWarn;
     private int current;
 
     private CallTab callTab;
@@ -69,6 +70,7 @@ public class MainActivity extends Activity {
         content = (FrameLayout) findViewById(R.id.content);
         hdrSub = (TextView) findViewById(R.id.hdr_sub);
         hdrPin = (TextView) findViewById(R.id.hdr_pin);
+        netWarn = (TextView) findViewById(R.id.net_warn);
 
         buildTabs();
         requestPerms();
@@ -77,6 +79,24 @@ public class MainActivity extends Activity {
         maybeKiosk();
     }
 
+    /** 断网告警：没网时顶部出现红条，并说明「本机叫号仍可用」。 */
+    private final com.xiaoli.xhzx.classcaller.core.NetWatch.Listener netListener =
+            new com.xiaoli.xhzx.classcaller.core.NetWatch.Listener() {
+                @Override
+                public void onNet(boolean online, boolean wifi, String detail) {
+                    if (netWarn == null) {
+                        return;
+                    }
+                    if (online) {
+                        netWarn.setVisibility(View.GONE);
+                    } else {
+                        netWarn.setText("⚠ 已断网（" + detail + "）：本机叫号、语音、记录照常可用，"
+                                + "但浏览器现在连不上这台手机");
+                        netWarn.setVisibility(View.VISIBLE);
+                    }
+                }
+            };
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -84,6 +104,20 @@ public class MainActivity extends Activity {
         handler.post(headerTick);
         if (settingsTab != null) {
             settingsTab.refreshPriv();
+        }
+        try {
+            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).addListener(netListener);
+            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).poke();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try {
+            com.xiaoli.xhzx.classcaller.core.NetWatch.get(this).removeListener(netListener);
+        } catch (Throwable ignored) {
         }
     }
 

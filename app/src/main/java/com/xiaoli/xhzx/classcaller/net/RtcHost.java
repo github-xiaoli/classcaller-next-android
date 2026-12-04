@@ -542,6 +542,7 @@ public final class RtcHost {
         boolean authorized;
         final boolean wantsCamera;      // id 后缀 _c 表示「班级监控」
         boolean micAdded;
+        int retries;                 // 通道没开时重建次数（最多 1 次，防止死循环）
         final long created = System.currentTimeMillis();
 
         Peer(String id, String name) {
@@ -574,6 +575,10 @@ public final class RtcHost {
     }
 
     private void createPeer(final String viewerId, final String name) {
+        createPeer(viewerId, name, 0);
+    }
+
+    private void createPeer(final String viewerId, final String name, final int retries) {
         if (viewerId == null || viewerId.length() == 0) {
             return;
         }
@@ -585,12 +590,12 @@ public final class RtcHost {
         ensureIce(new Runnable() {
             @Override
             public void run() {
-                doCreatePeer(viewerId, name);
+                doCreatePeer(viewerId, name, retries);
             }
         });
     }
 
-    private void doCreatePeer(String viewerId, String name) {
+    private void doCreatePeer(String viewerId, String name, int retries) {
         if (factory == null) {
             return;
         }
@@ -599,6 +604,7 @@ public final class RtcHost {
             cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
             cfg.continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY;
             final Peer peer = new Peer(viewerId, name);
+            peer.retries = retries;
             peer.pc = factory.createPeerConnection(cfg, new PeerObserver(peer));
             if (peer.pc == null) {
                 error = "PeerConnection 创建失败";
@@ -642,10 +648,46 @@ public final class RtcHost {
             peers.put(viewerId, peer);
             Store.get(ctx).log("p2p.peer", "新设备接入：" + (name == null || name.length() == 0
                     ? viewerId : name));
+            watchPeer(peer);
         } catch (Throwable e) {
             error = "建连失败：" + e.getMessage();
             Log.w(TAG, error, e);
         }
+    }
+
+    /**
+     * 看门狗：offer 发出去 6 秒还没建起数据通道，就重建一次。
+     *
+     * <p>实测（见 docs/协议验证.md）：观众刚接入的一瞬间就发 offer，
+     * 信令服务器偶尔会把这一帧丢掉（101 响应还没完全落地）。
+     * 重建一次比干等 20 秒超时好得多，只重试一次，不会打转。
+     */
+    private void watchPeer(final Peer peer) {
+        if (ctrl == null) {
+            return;
+        }
+        ctrl.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!running) {
+                    return;
+                }
+                Peer cur = peers.get(peer.id);
+                if (cur != peer) {
+                    return;                     // 已经换过连接了
+                }
+                if (peer.channelOpen() || peer.authorized) {
+                    return;                     // 正常连上
+                }
+                if (peer.retries >= 1) {
+                    Store.get(ctx).log("p2p.retry", "通道仍未建立，放弃重建：" + peer.id);
+                    return;
+                }
+                Store.get(ctx).log("p2p.retry", "通道 6 秒未建立，重发 offer：" + peer.id);
+                dropPeer(peer.id);
+                createPeer(peer.id, peer.name, peer.retries + 1);
+            }
+        }, 6000);
     }
 
     private void attachChannel(final Peer peer) {

@@ -302,7 +302,10 @@ public class SettingsTab {
                 netP2p.setChecked(cfg.optBoolean("p2p_enabled", true));
                 netAutostart.setChecked(cfg.optBoolean("autostart", true));
 
-                StringBuilder sb = new StringBuilder("局域网地址：");
+                boolean netOn = com.xiaoli.xhzx.classcaller.core.NetWatch.get(a).online();
+                StringBuilder sb = new StringBuilder();
+                sb.append(netOn ? "网络：已联网" : "网络：已断网（叫号仍可用，浏览器连不上）")
+                        .append("\n局域网地址：");
                 List<String> ips = NetUtil.lanIps();
                 if (ips.isEmpty()) {
                     sb.append("没有检测到（可能没连 WiFi）");
