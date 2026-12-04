@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Core.ensure(this);
         setContentView(R.layout.activity_main);
+        keepScreenOn();
 
         screenSplash = findViewById(R.id.screen_splash);
         screenMain = findViewById(R.id.screen_main);
@@ -249,6 +250,7 @@ public class MainActivity extends Activity {
                         showMain();
                         requestPerms(false);
                         maybeKiosk();
+                        startBurnInShift();
                     }
                 });
 
@@ -425,6 +427,61 @@ public class MainActivity extends Activity {
                         new String[]{call.optString("name"), call.optString("teacher")});
             }
         });
+    }
+
+    /**
+     * 屏幕永不熄灭 + 越过锁屏显示。
+     *
+     * <p>教室平板的典型用法是插着电、常亮摆一整天，所以：
+     * <ul>
+     *   <li>{@code FLAG_KEEP_SCREEN_ON}：本窗口常亮，不会因为系统超时息屏（不需要提权）；</li>
+     *   <li>{@code setShowWhenLocked/setTurnScreenOn}（8.1+）或旧的两个 flag：
+     *       就算被锁屏了，本页也会顶上来亮屏显示。</li>
+     * </ul>
+     * 想彻底禁止锁屏（连推电源键都不回锁屏），要靠设备所有者里的
+     * {@code setKeyguardDisabled + setMaximumTimeToLock(0)}，见 docs/提权与设备保护.md。
+     */
+    @SuppressWarnings("deprecation")
+    private void keepScreenOn() {
+        try {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 27) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        | android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 防烧屏：每隔一段时间把整屏内容**轻轻挪几个像素**。
+     *
+     * <p>教室屏一整天显示同一个大红学号和同一句话，长时间静止确实会留残影
+     * （LCD 是「图像残留」，OLED 是不可逆「烧屏」）。像素漂移是最省事、零成本的缓解办法：
+     * 肉眼看不出，但让每个像素的负担轮流分担。
+     */
+    private void startBurnInShift() {
+        final View target = findViewById(R.id.screen_main);
+        if (target == null) {
+            return;
+        }
+        final java.util.Random rnd = new java.util.Random();
+        final float dp = getResources().getDisplayMetrics().density;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    target.setTranslationX((rnd.nextInt(9) - 4) * dp);
+                    target.setTranslationY((rnd.nextInt(7) - 3) * dp);
+                } catch (Throwable ignored) {
+                }
+                handler.postDelayed(this, 90000);      // 90 秒挪一次
+            }
+        }, 90000);
     }
 
     /** 学号补成 3 位（超过 3 位就原样显示）。 */

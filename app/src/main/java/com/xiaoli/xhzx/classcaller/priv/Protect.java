@@ -228,6 +228,26 @@ public final class Protect {
                 }
             }
 
+            // —— 屏幕与锁屏：教室屏必须一直亮着 ——
+            if (opt.optBoolean("screenOn", true)) {
+                try {
+                    // 0 = 不限时长，系统永远不自动锁屏/息屏
+                    dpm.setMaximumTimeToLock(admin, 0);
+                    done.put("永不自动锁屏", true);
+                } catch (Throwable e) {
+                    failed.put("永不自动锁屏：" + e.getMessage());
+                }
+                if (Build.VERSION.SDK_INT >= 23) {
+                    try {
+                        // 直接禁用锁屏（推电源键也不会回到锁屏界面）
+                        dpm.setKeyguardDisabled(admin, true);
+                        done.put("禁用锁屏", true);
+                    } catch (Throwable e) {
+                        failed.put("禁用锁屏：" + e.getMessage());
+                    }
+                }
+            }
+
             if (volumeLock) {
                 try {
                     dpm.setMasterVolumeMuted(admin, false);
@@ -321,6 +341,16 @@ public final class Protect {
             try {
                 dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES);
             } catch (Throwable ignored) {
+            }
+            try {
+                dpm.setMaximumTimeToLock(admin, 0);        // 恢复系统默认（不限制）
+            } catch (Throwable ignored) {
+            }
+            if (Build.VERSION.SDK_INT >= 23) {
+                try {
+                    dpm.setKeyguardDisabled(admin, false);  // 恢复锁屏
+                } catch (Throwable ignored) {
+                }
             }
             if (Build.VERSION.SDK_INT >= 23) {
                 try {

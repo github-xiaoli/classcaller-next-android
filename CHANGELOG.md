@@ -8,6 +8,13 @@
   并且在 `startLockTask()` 之前先用 `isLockTaskPermitted()` 确认，没被允许就干脆不锁。
 - **新增「临时解锁一次」**：设置 → 设备保护里的按钮，点一下退出 Kiosk/屏幕固定，
   能回桌面、改设置；**下次打开 App 会重新锁上**（避免学生随手永久解除）。
+- **防锁屏**（两层）：
+  - App 自身：窗口加 `FLAG_KEEP_SCREEN_ON`（永不因超时息屏，不需要权限），
+    并 `setShowWhenLocked/setTurnScreenOn`，即使被锁屏也会顶上来亮屏显示（已用 `dumpsys window`
+    确认窗口 flags 里有 `KEEP_SCREEN_ON`）；
+  - 设备所有者：`setMaximumTimeToLock(admin, 0)`（系统永不自动锁屏）+ `setKeyguardDisabled(true)`
+    （连推电源键都不回锁屏）。
+- **防烧屏**：整屏内容每 90 秒轻微偏移几像素（pixel shift），肉眼看不出来但让每个像素轮流吃力。
 - **修**：局域网会话（Cookie）重启后失效。`lan_token` 没进配置默认表，`Cfg.update()` 把
   未知 key 直接丢了。补进默认表后，App 重启浏览器依然免登录；点「退出登录」才清空。
 
