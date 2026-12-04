@@ -52,6 +52,22 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- 断网告警条：没网时出现，提示「叫号还能用，浏览器连不上」 -->
+    <TextView
+        android:id="@+id/net_warn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/warn"
+        android:gravity="center_vertical"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="⚠ 已断网：本机叫号仍然可用，但浏览器暂时连不上"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <!-- 选项卡 -->
     <HorizontalScrollView
         android:layout_width="match_parent"

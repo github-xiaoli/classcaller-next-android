@@ -25,8 +25,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.1.0";
-    public static final String VERSION_CODE = "1";
+    public static final String VERSION_NAME = "0.1.1";
+    public static final String VERSION_CODE = "2";
 
     private static Context app;
     private static Api api;
@@ -47,6 +47,11 @@ public final class Core {
 
     public static synchronized void start(Context ctx) {
         ensure(ctx);
+        try {
+            com.xiaoli.xhzx.classcaller.core.NetWatch.get(app).start();
+        } catch (Throwable e) {
+            Log.w(TAG, "网络检测启动失败", e);
+        }
         try {
             if (Cfg.get(app).bool("p2p_enabled")) {
                 com.xiaoli.xhzx.classcaller.net.RtcHost.get(app).start();

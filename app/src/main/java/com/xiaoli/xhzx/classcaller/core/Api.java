@@ -284,6 +284,10 @@ public final class Api {
         o.put("app", "android");
         o.put("version", com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
         o.put("http_port", com.xiaoli.xhzx.classcaller.http.LocalHttp.port());
+        NetWatch nw = NetWatch.get(ctx);
+        o.put("net_online", nw.online());
+        o.put("net_wifi", nw.wifi());
+        o.put("net_detail", nw.detail());
         return o;
     }
 

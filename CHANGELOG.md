@@ -1,5 +1,18 @@
 # 更新记录
 
+## v0.1.1
+
+- **新增「断网检测告警」**：没网时主界面顶部出现红条（写明「本机叫号仍可用，但浏览器连不上」），
+  同时写一条 `net.off` 日志；网络恢复后自动消失。`status` 命令新增
+  `net_online` / `net_wifi` / `net_detail` 三个字段，设置页也显示当前网络状态。
+  - Android 7.0+ 用 `registerDefaultNetworkCallback` 实时监听，5.0~6.0 退回 15 秒轮询。
+- **P2P 建连兜底**：发完 offer 6 秒还没建起数据通道，就丢掉重建一次（只重试 1 次）。
+  实测观众刚接入的那一瞬间发 offer 会被信令服务器偶尔丢掉，见 `docs/协议验证.md`。
+- **修**：REST 与 WebSocket 分成两个 OkHttpClient（之前共用一个 `readTimeout=0` 的客户端，
+  一个卡住的 HTTPS 请求会把线程占死）；`p2p.status` 不再做网络请求（界面每 5 秒调它）。
+- **新增**：`tools/ws_probe.py`、`tools/ws_probe_route.py` —— 纯标准库的信令握手探针，
+  不用安卓设备就能对线上服务器验证协议；实测记录见 `docs/协议验证.md`。
+
 ## v0.1.0（首个可安装版本）
 
 把「班级叫号器 v3.1.0」（Windows / Python）的五个功能模块迁到安卓，
