@@ -4,7 +4,11 @@
     <h2>叫号语音</h2>
     <div class="form-row">
       <label>叫号语模板</label>
-      <textarea id="set-phrase" rows="3"></textarea>
+      <label class="field">
+      <span>组织名称（会显示在网页标题和本机叫号屏上）</span>
+      <input id="set-org-name" maxlength="24" placeholder="例如：幸福小学 三年级二班" />
+    </label>
+    <textarea id="set-phrase" rows="3"></textarea>
       <p class="hint">占位符：%number% 学号 · %name% 姓名 · %note% 备注 · %teacher% 老师名称</p>
       <p class="hint">预览：<span id="phrase-preview" class="preview"></span></p>
     </div>

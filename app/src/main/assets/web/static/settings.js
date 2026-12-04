@@ -17,6 +17,7 @@
   }
 
   const PERSONAL = [
+    { id: "set-org-name", key: "org_name" },
     { id: "set-phrase", key: "phrase" },
     { id: "set-play-count", key: "play_count" },
     { id: "set-tts-engine", key: "tts_engine" },
@@ -51,7 +52,16 @@
     $("phrase-preview").textContent = text;
   }
 
+  /* 组织名称：改完立刻反映到网页标题上 */
+  function applyOrgName() {
+    const name = String(cfg.org_name || "").trim();
+    const el = document.getElementById("cc-title");
+    if (el) el.textContent = name || "班级叫号器";
+    document.title = name ? name + " · 班级叫号器" : "班级叫号器";
+  }
+
   function fill() {
+    if ($("set-org-name")) $("set-org-name").value = cfg.org_name || "";
     $("set-phrase").value = cfg.phrase || "";
     $("set-play-count").value = cfg.play_count || 1;
     $("set-tts-engine").value = cfg.tts_engine || "auto";
@@ -71,12 +81,14 @@
     if ($("set-gesture")) $("set-gesture").value = cfg.gesture || "zoom_scroll";
     if ($("set-remote-touch")) $("set-remote-touch").value = cfg.remote_touch || "auto";
     previewPhrase();
+    applyOrgName();
   }
 
   async function save(patch, keys) {
     try {
       const d = await api("settings.set", patch);
       cfg = d.config;
+      applyOrgName();
       toast("已保存" + (patch.port ? "，端口改动重启后生效" : ""));
       if (keys) fill();
     } catch (e) { toast("保存失败：" + e.message); }

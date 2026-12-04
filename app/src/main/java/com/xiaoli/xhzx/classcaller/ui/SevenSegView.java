@@ -37,9 +37,9 @@ public class SevenSegView extends View {
             {true, true, true, true, false, true, true},    // 9
     };
 
-    private static final float CELL_W = 0.62f;   // 每位宽 / 高
-    private static final float GAP = 0.16f;      // 位间距 / 高
-    private static final float STROKE = 0.15f;   // 段粗 / 高
+    private static final float CELL_W = 0.50f;   // 每位宽 / 高
+    private static final float GAP = 0.10f;      // 位间距 / 高
+    private static final float STROKE = 0.13f;   // 段粗 / 高
 
     private final Paint onPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint offPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -54,19 +54,19 @@ public class SevenSegView extends View {
 
     public SevenSegView(Context context, AttributeSet attrs) {
         super(context, attrs);
-        int accent = Color.parseColor("#2A5BD7");
+        int red = 0xFFE5231B;                   // 学号统一用红色（像真实 LED 显示屏）
         onPaint.setStyle(Paint.Style.STROKE);
         onPaint.setStrokeCap(Paint.Cap.ROUND);
-        onPaint.setColor(accent);
+        onPaint.setColor(red);
         offPaint.setStyle(Paint.Style.STROKE);
         offPaint.setStrokeCap(Paint.Cap.ROUND);
-        offPaint.setColor(0x14000000);          // 关掉的段：很淡
-        textPaint.setColor(accent);
+        offPaint.setColor(0x1AE5231B);          // 关掉的段：很淡的红
+        textPaint.setColor(red);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
     }
 
-    /** 点亮色（一般传系统主题色）。 */
+    /** 点亮色（默认红色；一般不用改）。 */
     public void setSegmentColor(int color) {
         onPaint.setColor(color);
         textPaint.setColor(color);
@@ -99,8 +99,8 @@ public class SevenSegView extends View {
         }
 
         int n = text.length();
-        float availW = vw * 0.94f;
-        float availH = vh * 0.88f;
+        float availW = vw * 0.98f;
+        float availH = vh * 0.99f;      // 边界尽量顶满（学号要占满屏幕）
         // 高度受限 / 宽度受限，取小的那个
         float hByHeight = availH;
         float hByWidth = availW / (n * CELL_W + (n - 1) * GAP);
@@ -121,7 +121,6 @@ public class SevenSegView extends View {
                 drawDigit(canvas, DIGITS[c - '0'], dx, y0, cellW, h);
             } else if (c == '-') {
                 // 减号：只点亮中间那一段
-                drawSegment(canvas, 6, offPaint, dx, y0, cellW, h);
                 drawSegment(canvas, 6, onPaint, dx, y0, cellW, h);
             } else {
                 // 非数字（比如「—」占位）就画个文字，别留空
@@ -133,7 +132,9 @@ public class SevenSegView extends View {
 
     private void drawDigit(Canvas canvas, boolean[] seg, float x, float y, float w, float h) {
         for (int s = 0; s < 7; s++) {
-            drawSegment(canvas, s, seg[s] ? onPaint : offPaint, x, y, w, h);
+            if (seg[s]) {
+                drawSegment(canvas, s, onPaint, x, y, w, h);   // 不亮的段完全不画（透明）
+            }
         }
     }
 

@@ -39,15 +39,6 @@ public final class Priv {
     }
 
     // ================================================================== 探测
-    public static boolean isDeviceOwner(Context ctx) {
-        try {
-            android.app.admin.DevicePolicyManager dpm = Protect.dpm(ctx);
-            return dpm != null && dpm.isDeviceOwnerApp(ctx.getPackageName());
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
     private static boolean dhizukuAvailable(Context ctx) {
         try {
             return com.rosan.dhizuku.api.Dhizuku.init(ctx);
@@ -66,10 +57,8 @@ public final class Priv {
         }
     }
 
+    /** 只认 Dhizuku 一条提权路（本 App 自己不再申请设备所有者）。 */
     public static String kind(Context ctx) {
-        if (isDeviceOwner(ctx)) {
-            return "device_owner";
-        }
         if (dhizukuAvailable(ctx) && dhizukuGranted()) {
             return "dhizuku";
         }
@@ -80,20 +69,15 @@ public final class Priv {
     public static JSONObject stateJson(Context ctx) {
         JSONObject o = new JSONObject();
         try {
-            boolean doOwner = isDeviceOwner(ctx);
             boolean dzAvail = dhizukuAvailable(ctx);
             boolean dzGranted = dzAvail && dhizukuGranted();
-            o.put("kind", doOwner ? "device_owner" : (dzGranted ? "dhizuku" : "none"));
-            o.put("deviceOwner", doOwner);
+            o.put("kind", dzGranted ? "dhizuku" : "none");
             o.put("dhizukuAvailable", dzAvail);
             o.put("dhizukuGranted", dzGranted);
             o.put("dhizukuError", dhizukuError);
             o.put("sdk", Build.VERSION.SDK_INT);
             o.put("kiosk", Cfg.get(ctx).bool("kiosk_enabled"));
-            if (doOwner) {
-                JSONObject st = new JSONObject(Protect.stateJson(ctx));
-                o.put("protect", st);
-            } else if (dzGranted) {
+            if (dzGranted) {
                 String st = withService(ctx, new Call() {
                     @Override
                     public String run(CcUserService.Client c) {
@@ -102,10 +86,9 @@ public final class Priv {
                 });
                 o.put("protect", st == null ? new JSONObject() : new JSONObject(st));
             }
-            o.put("help", doOwner || dzGranted ? ""
-                    : "提权方式：① 把本机设为设备所有者（adb shell dpm set-device-owner "
-                    + "com.xiaoli.xhzx.classcaller/.priv.CcAdmin）；"
-                    + "② 或装 Dhizuku 并在其中给本 App 授权。"
+            o.put("help", dzGranted ? ""
+                    : "提权方式：安装 Dhizuku 并把它激活为设备所有者，然后在本页点"
+                    + "「Dhizuku 授权」允许本 App 使用它的权限。"
                     + "不提权也不影响叫号、消息、监控和局域网访问。");
         } catch (Throwable e) {
             try {
@@ -121,11 +104,7 @@ public final class Priv {
     /** 应用保护项；options 见 {@link Protect#apply}。 */
     public static JSONObject apply(Context ctx, JSONObject options) {
         final String opt = options == null ? "{}" : options.toString();
-        JSONObject out = new JSONObject();
         try {
-            if (isDeviceOwner(ctx)) {
-                return new JSONObject(Protect.apply(ctx, opt));
-            }
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
                 String r = withService(ctx, new Call() {
                     @Override
@@ -135,7 +114,7 @@ public final class Priv {
                 });
                 return r == null ? fallback("Dhizuku 服务没有连上") : new JSONObject(r);
             }
-            return fallback("没有设备所有者权限（既不是 device owner，也没通过 Dhizuku 授权）");
+            return fallback("没有设备所有者权限：请先在 Dhizuku 里给本 App 授权");
         } catch (Throwable e) {
             Log.w(TAG, "apply 失败", e);
             return fallback(String.valueOf(e.getMessage()));
@@ -144,9 +123,6 @@ public final class Priv {
 
     public static JSONObject clear(Context ctx) {
         try {
-            if (isDeviceOwner(ctx)) {
-                return new JSONObject(Protect.clear(ctx));
-            }
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
                 String r = withService(ctx, new Call() {
                     @Override

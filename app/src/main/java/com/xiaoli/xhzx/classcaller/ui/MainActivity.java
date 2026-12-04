@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private TextView mainText;
     private SevenSegView mainSeven;
     private TextView mainCallTime;
+    private TextView mainOrg;
     private TextView mainBottom;
     private TextView netWarn;
     private TextView secondaryTitle;
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
         mainText = (TextView) findViewById(R.id.main_text);
         mainSeven = (SevenSegView) findViewById(R.id.main_seven);
         mainCallTime = (TextView) findViewById(R.id.main_call_time);
+        mainOrg = (TextView) findViewById(R.id.main_org);
         mainBottom = (TextView) findViewById(R.id.main_bottom_line);
         netWarn = (TextView) findViewById(R.id.net_warn);
         secondaryTitle = (TextView) findViewById(R.id.secondary_title);
@@ -133,8 +135,10 @@ public class MainActivity extends Activity {
         Skin.apply(this,
                 new int[]{R.id.main_settings_btn, R.id.secondary_back},
                 new int[]{R.id.main_bottom_line});
-        if (mainSeven != null) {
-            mainSeven.setSegmentColor(Skin.accent(this));   // 数码管用系统主题色
+        // 学号统一红色（SevenSegView 默认就是红色，这里不再跟主题色走）
+        View sp = findViewById(R.id.splash_spinner);
+        if (sp instanceof SpinnerView) {
+            ((SpinnerView) sp).setColor(0xFFFFFFFF);        // 启动页转圈：白色
         }
         // 启动页背景、二级页顶栏也跟随系统主题色
         Skin.tintBackgrounds(this, R.id.screen_splash, R.id.secondary_topbar);
@@ -204,34 +208,59 @@ public class MainActivity extends Activity {
         }
         sStarted = true;
         final long t0 = System.currentTimeMillis();
+
+        // 1) 本地准备（不联网，很快）→ 立刻进主界面，别让「登记主机名」把启动页拖住
         new Thread(new Runnable() {
             @Override
             public void run() {
                 step(STEPS[0]);
-                sleep(120);
+                sleep(100);
                 try {
                     Cfg.get(MainActivity.this).asMap();
                 } catch (Throwable ignored) {
                 }
                 step(STEPS[1]);
-                sleep(120);
+                sleep(100);
                 try {
                     com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this).rosterCount();
                     Pin.get(MainActivity.this).plain();
                 } catch (Throwable ignored) {
                 }
                 step(STEPS[2]);
-                sleep(150);
+                sleep(120);
                 try {
                     com.xiaoli.xhzx.classcaller.core.Speaker.get(MainActivity.this);
                 } catch (Throwable ignored) {
                 }
                 step(STEPS[3]);
-                sleep(80);
-                step(STEPS[4]);
                 try {
-                    Identity.reclaim(MainActivity.this);   // 申领主机名（信令要求识别码已登记）
+                    LocalHttp.get(MainActivity.this).start();     // 局域网服务是本地活，先起
                 } catch (Throwable ignored) {
+                }
+                long spent = System.currentTimeMillis() - t0;
+                if (spent < 1100) {
+                    sleep(1100 - spent);                          // 启动页至少露一下
+                }
+                Ui.run(new Runnable() {
+                    @Override
+                    public void run() {
+                        showMain();
+                        requestPerms(false);
+                        maybeKiosk();
+                    }
+                });
+
+                // 2) 联网相关的放后台：云端登记 → P2P 信令；失败了慢慢重试，界面不受影响
+                step(STEPS[4]);
+                boolean claimed = false;
+                for (int i = 0; i < 3 && !claimed; i++) {
+                    try {
+                        claimed = Identity.reclaim(MainActivity.this, true).optBoolean("claimed");
+                    } catch (Throwable ignored) {
+                    }
+                    if (!claimed) {
+                        sleep(8000);
+                    }
                 }
                 step(STEPS[5]);
                 try {
@@ -240,22 +269,11 @@ public class MainActivity extends Activity {
                     }
                 } catch (Throwable ignored) {
                 }
-                step(STEPS[6]);
-                try {
-                    LocalHttp.get(MainActivity.this).start();
-                } catch (Throwable ignored) {
-                }
                 step(STEPS[7]);
-                long spent = System.currentTimeMillis() - t0;
-                if (spent < 1400) {
-                    sleep(1400 - spent);          // 启动页别一闪而过
-                }
                 Ui.run(new Runnable() {
                     @Override
                     public void run() {
-                        showMain();
-                        requestPerms(false);
-                        maybeKiosk();
+                        refreshMain();
                     }
                 });
             }
@@ -359,12 +377,16 @@ public class MainActivity extends Activity {
                         .append("主机名:").append(s.optString("hostname", "—"))
                         .append("   PIN:").append(Pin.get(MainActivity.this).plain());
                 mainBottom.setText(bottom.toString());
+                if (mainOrg != null) {
+                    mainOrg.setText(s.optString("org_name", ""));
+                }
 
                 // 主区域：最新一条
                 JSONObject call = s.optJSONObject("last_call");
                 JSONObject msg = s.optJSONObject("last_message");
                 if (mainSeven != null) {
-                    mainSeven.setText(call == null ? "" : call.optString("number"));
+                    // 数码管固定 3 位，不足补 0：15 → 015、7 → 007
+                    mainSeven.setText(call == null ? "" : pad3(call.optString("number")));
                 }
                 // 叫号时间（消息更新时显示消息时间）
                 if (mainCallTime != null) {
@@ -401,6 +423,22 @@ public class MainActivity extends Activity {
                         new String[]{call.optString("name"), call.optString("teacher")});
             }
         });
+    }
+
+    /** 学号补成 3 位（超过 3 位就原样显示）。 */
+    private static String pad3(String num) {
+        String n = num == null ? "" : num.trim();
+        if (n.length() == 0) {
+            return "";
+        }
+        if (n.length() >= 3) {
+            return n;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = n.length(); i < 3; i++) {
+            sb.append('0');
+        }
+        return sb.append(n).toString();
     }
 
     /** 白底主区域写一段文字，把 greenWords（姓名、老师名）放大并染绿。 */

@@ -596,9 +596,7 @@ public class SettingsTab {
                     public void run() {
                         String kind = st.optString("kind");
                         String label;
-                        if ("device_owner".equals(kind)) {
-                            label = "已获得设备所有者权限（本机是 device owner）";
-                        } else if ("dhizuku".equals(kind)) {
+                        if ("dhizuku".equals(kind)) {
                             label = "已通过 Dhizuku 获得设备所有者权限";
                         } else {
                             label = "未提权：只能做普通应用能做的事（叫号/监控/局域网都正常）";
@@ -877,9 +875,7 @@ public class SettingsTab {
                                 + "（支持 Android 6.0 以上）；\n"
                                 + "2) 回到这里点「确定」，Dhizuku 会弹出授权框，允许本应用使用它的设备所有者权限；\n"
                                 + "3) 授权后「立即应用保护」就能生效。\n\n"
-                                + "如果你不想装 Dhizuku，也可以把本机直接设为设备所有者：\n"
-                                + "adb shell dpm set-device-owner "
-                                + "com.xiaoli.xhzx.classcaller/.priv.CcAdmin")
+                                + "提权只有这一条路：本 App 自己不会去当设备所有者。")
                         .setNegativeButton("取消", null)
                         .setPositiveButton("去授权", new DialogInterface.OnClickListener() {
                             @Override

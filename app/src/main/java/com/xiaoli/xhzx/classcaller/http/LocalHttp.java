@@ -283,6 +283,12 @@ public final class LocalHttp {
                 sendJson(sock, 200, o, "Set-Cookie: " + COOKIE + "=; Path=/; Max-Age=0");
                 return;
             }
+            // ---- 登录页：前端 SPA 发现没登录会跳到 /login，这里必须给一个能用的页面，
+            //      否则 /login 又渲染 SPA、SPA 又跳 /login，浏览器会无限重定向 ----
+            if ("/login".equals(path) || "/login/".equals(path)) {
+                sendText(sock, 200, "text/html; charset=utf-8", LOGIN_PAGE, null);
+                return;
+            }
             if ("/api/health".equals(path)) {
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
@@ -473,6 +479,43 @@ public final class LocalHttp {
     }
 
     // ============================================================== 输出工具
+
+    /** 局域网登录页（自带样式，不依赖 assets，任何老浏览器都能打开）。 */
+    private static final String LOGIN_PAGE = ""
+            + "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            + "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
+            + "<title>班级叫号器 · 登录</title><style>"
+            + "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;"
+            + "align-items:center;justify-content:center;background:#f4f6fb;"
+            + "font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;color:#1b2233}"
+            + ".card{width:min(92vw,380px);background:#fff;border-radius:18px;padding:26px 22px;"
+            + "box-shadow:0 18px 40px rgba(20,30,60,.12)}"
+            + "h1{margin:0 0 6px;font-size:20px}p{margin:0 0 18px;color:#6b7488;font-size:13px}"
+            + "input{width:100%;padding:13px 14px;font-size:20px;letter-spacing:.28em;"
+            + "border:1px solid #d8deea;border-radius:12px;text-align:center;outline:none}"
+            + "input:focus{border-color:#2a5bd7;box-shadow:0 0 0 3px rgba(42,91,215,.14)}"
+            + "button{margin-top:14px;width:100%;padding:13px;border:0;border-radius:12px;"
+            + "background:#2a5bd7;color:#fff;font-size:16px;font-weight:600;cursor:pointer}"
+            + "button:disabled{opacity:.6}#msg{margin-top:12px;min-height:18px;color:#d33;font-size:13px;"
+            + "text-align:center}</style></head><body><form class=card id=f>"
+            + "<h1>班级叫号器</h1><p>请输入教室设备上显示的 PIN 码</p>"
+            + "<input id=pin name=pin type=password inputmode=numeric autocomplete=off "
+            + "placeholder=\"PIN\" maxlength=12 autofocus>"
+            + "<button id=go>进入</button><div id=msg></div></form><script>"
+            + "(function(){var q=new URLSearchParams(location.search);"
+            + "var next=q.get('next')||'/';if(next.indexOf('/login')===0)next='/';"
+            + "document.getElementById('f').onsubmit=function(e){e.preventDefault();"
+            + "var b=document.getElementById('go'),m=document.getElementById('msg');"
+            + "b.disabled=true;m.textContent='';"
+            + "fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},"
+            + "credentials:'same-origin',body:JSON.stringify({pin:document.getElementById('pin').value})})"
+            + ".then(function(r){return r.json().then(function(j){return{r:r,j:j}});})"
+            + ".then(function(x){if(x.r.ok&&x.j.ok){location.href=next;}"
+            + "else{m.textContent=(x.j&&x.j.error)||'PIN 不正确';b.disabled=false;"
+            + "document.getElementById('pin').select();}})"
+            + ".catch(function(e){m.textContent='连不上设备：'+e;b.disabled=false;});};})();"
+            + "</script></body></html>";
+
     private void sendJson(Socket sock, int status, JSONObject obj, String extraHeader) throws IOException {
         sendText(sock, status, "application/json; charset=utf-8", obj.toString(), extraHeader);
     }
