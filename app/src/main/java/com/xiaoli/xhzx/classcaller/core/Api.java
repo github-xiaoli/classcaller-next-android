@@ -272,6 +272,7 @@ public final class Api {
         o.put("today_count", store().callCountToday());
         o.put("roster_count", store().rosterCount());
         o.put("teacher", cfg().str("teacher"));
+        o.put("org_name", cfg().str("org_name"));
         JSONArray ips = new JSONArray();
         for (String ip : NetUtil.lanIps()) {
             ips.put(ip);

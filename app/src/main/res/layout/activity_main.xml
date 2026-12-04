@@ -70,32 +70,6 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <!-- 右上角只有设置按钮 -->
-        <LinearLayout
-            android:id="@+id/main_topbar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="right|center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="16dp"
-            android:paddingTop="12dp"
-            android:paddingRight="16dp"
-            android:paddingBottom="2dp">
-
-            <TextView
-                android:id="@+id/main_settings_btn"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_btn_pill"
-                android:paddingLeft="18dp"
-                android:paddingTop="8dp"
-                android:paddingRight="18dp"
-                android:paddingBottom="8dp"
-                android:text="设置"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
-        </LinearLayout>
-
         <!-- 断网告警条 -->
         <TextView
             android:id="@+id/net_warn"
@@ -119,28 +93,60 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="4">
+            android:layout_weight="5">
 
             <com.xiaoli.xhzx.classcaller.ui.SevenSegView
                 android:id="@+id/main_seven"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:paddingLeft="20dp"
-                android:paddingTop="2dp"
-                android:paddingRight="20dp"
-                android:paddingBottom="2dp" />
+                android:layout_height="match_parent" />
 
-            <!-- 叫号时间（例：叫号时间 18:25） -->
+            <!-- 左上角：组织名称（网页上可以改） -->
             <TextView
-                android:id="@+id/main_call_time"
+                android:id="@+id/main_org"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="left|top"
+                android:layout_marginLeft="16dp"
+                android:layout_marginTop="10dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="@color/text_dim"
+                android:textSize="15sp" />
+
+            <!-- 浮在右上角：设置按钮 + 叫号时间（不单独占一行，学号才能顶满） -->
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="right|top"
-                android:layout_marginTop="6dp"
-                android:layout_marginRight="20dp"
-                android:text=""
-                android:textColor="@color/text_dim"
-                android:textSize="16sp" />
+                android:layout_marginTop="8dp"
+                android:layout_marginRight="14dp"
+                android:gravity="right"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/main_settings_btn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_btn_pill"
+                    android:paddingLeft="16dp"
+                    android:paddingTop="7dp"
+                    android:paddingRight="16dp"
+                    android:paddingBottom="7dp"
+                    android:text="设置"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/main_call_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginRight="4dp"
+                    android:text=""
+                    android:textColor="@color/text_dim"
+                    android:textSize="15sp" />
+            </LinearLayout>
         </FrameLayout>
 
         <!-- ============ 下 20%：叫号语 / 老师发的消息（姓名与老师名绿色加大） ============ -->

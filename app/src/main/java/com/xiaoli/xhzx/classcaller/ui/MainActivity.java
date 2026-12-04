@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private TextView mainText;
     private SevenSegView mainSeven;
     private TextView mainCallTime;
+    private TextView mainOrg;
     private TextView mainBottom;
     private TextView netWarn;
     private TextView secondaryTitle;
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
         mainText = (TextView) findViewById(R.id.main_text);
         mainSeven = (SevenSegView) findViewById(R.id.main_seven);
         mainCallTime = (TextView) findViewById(R.id.main_call_time);
+        mainOrg = (TextView) findViewById(R.id.main_org);
         mainBottom = (TextView) findViewById(R.id.main_bottom_line);
         netWarn = (TextView) findViewById(R.id.net_warn);
         secondaryTitle = (TextView) findViewById(R.id.secondary_title);
@@ -375,12 +377,16 @@ public class MainActivity extends Activity {
                         .append("主机名:").append(s.optString("hostname", "—"))
                         .append("   PIN:").append(Pin.get(MainActivity.this).plain());
                 mainBottom.setText(bottom.toString());
+                if (mainOrg != null) {
+                    mainOrg.setText(s.optString("org_name", ""));
+                }
 
                 // 主区域：最新一条
                 JSONObject call = s.optJSONObject("last_call");
                 JSONObject msg = s.optJSONObject("last_message");
                 if (mainSeven != null) {
-                    mainSeven.setText(call == null ? "" : call.optString("number"));
+                    // 数码管固定 3 位，不足补 0：15 → 015、7 → 007
+                    mainSeven.setText(call == null ? "" : pad3(call.optString("number")));
                 }
                 // 叫号时间（消息更新时显示消息时间）
                 if (mainCallTime != null) {
@@ -417,6 +423,22 @@ public class MainActivity extends Activity {
                         new String[]{call.optString("name"), call.optString("teacher")});
             }
         });
+    }
+
+    /** 学号补成 3 位（超过 3 位就原样显示）。 */
+    private static String pad3(String num) {
+        String n = num == null ? "" : num.trim();
+        if (n.length() == 0) {
+            return "";
+        }
+        if (n.length() >= 3) {
+            return n;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = n.length(); i < 3; i++) {
+            sb.append('0');
+        }
+        return sb.append(n).toString();
     }
 
     /** 白底主区域写一段文字，把 greenWords（姓名、老师名）放大并染绿。 */

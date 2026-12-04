@@ -43,6 +43,7 @@ public final class Cfg {
         d.put("tts_voice", "");                 // 系统 TTS 的发音人（"名/语言" 形式）
         d.put("tts_rate", 0);
         d.put("teacher", "");
+        d.put("org_name", "");            // 组织名称（网页上可改，显示在网页标题和本机屏幕上）
         // ---------- 内网服务 ----------
         d.put("host", "0.0.0.0");
         d.put("port", 8848);
