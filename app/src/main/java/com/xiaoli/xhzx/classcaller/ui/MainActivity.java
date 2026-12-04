@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler();
     /** 每个进程只跑一次启动流程（横竖屏切换会重建 Activity，不能重放启动页）。 */
     private static boolean sStarted;
+    /** 这一次运行里是否被「临时解锁」过：解锁后不再自动重新锁定，重启 App 才恢复。 */
+    private static boolean sKioskPaused;
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -102,6 +104,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Core.ensure(this);
         setContentView(R.layout.activity_main);
+        keepScreenOn();
 
         screenSplash = findViewById(R.id.screen_splash);
         screenMain = findViewById(R.id.screen_main);
@@ -247,6 +250,7 @@ public class MainActivity extends Activity {
                         showMain();
                         requestPerms(false);
                         maybeKiosk();
+                        startBurnInShift();
                     }
                 });
 
@@ -425,6 +429,61 @@ public class MainActivity extends Activity {
         });
     }
 
+    /**
+     * 屏幕永不熄灭 + 越过锁屏显示。
+     *
+     * <p>教室平板的典型用法是插着电、常亮摆一整天，所以：
+     * <ul>
+     *   <li>{@code FLAG_KEEP_SCREEN_ON}：本窗口常亮，不会因为系统超时息屏（不需要提权）；</li>
+     *   <li>{@code setShowWhenLocked/setTurnScreenOn}（8.1+）或旧的两个 flag：
+     *       就算被锁屏了，本页也会顶上来亮屏显示。</li>
+     * </ul>
+     * 想彻底禁止锁屏（连推电源键都不回锁屏），要靠设备所有者里的
+     * {@code setKeyguardDisabled + setMaximumTimeToLock(0)}，见 docs/提权与设备保护.md。
+     */
+    @SuppressWarnings("deprecation")
+    private void keepScreenOn() {
+        try {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 27) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        | android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 防烧屏：每隔一段时间把整屏内容**轻轻挪几个像素**。
+     *
+     * <p>教室屏一整天显示同一个大红学号和同一句话，长时间静止确实会留残影
+     * （LCD 是「图像残留」，OLED 是不可逆「烧屏」）。像素漂移是最省事、零成本的缓解办法：
+     * 肉眼看不出，但让每个像素的负担轮流分担。
+     */
+    private void startBurnInShift() {
+        final View target = findViewById(R.id.screen_main);
+        if (target == null) {
+            return;
+        }
+        final java.util.Random rnd = new java.util.Random();
+        final float dp = getResources().getDisplayMetrics().density;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    target.setTranslationX((rnd.nextInt(9) - 4) * dp);
+                    target.setTranslationY((rnd.nextInt(7) - 3) * dp);
+                } catch (Throwable ignored) {
+                }
+                handler.postDelayed(this, 90000);      // 90 秒挪一次
+            }
+        }, 90000);
+    }
+
     /** 学号补成 3 位（超过 3 位就原样显示）。 */
     private static String pad3(String num) {
         String n = num == null ? "" : num.trim();
@@ -600,17 +659,60 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 进入 Kiosk（锁定任务）。
+     *
+     * <p>关键：如果本 App **没有**被设备所有者列入锁定任务白名单，
+     * `startLockTask()` 会退化成系统的「屏幕固定」，每次启动都弹一个
+     * 「应用已固定 / 此屏幕会固定显示…」的对话框糊在脸上。
+     * 所以必须先问 {@link android.app.admin.DevicePolicyManager#isLockTaskPermitted}，
+     * 只有确实被允许时才锁。
+     */
+    /**
+     * 临时解锁一次：退出 Kiosk / 屏幕固定，让用户能回桌面、改设置。
+     *
+     * <p>只对「本次运行」有效 —— 下次打开 App 会重新锁上，
+     * 免得学生随手一点就永久解除保护。
+     */
+    public void exitKioskOnce() {
+        sKioskPaused = true;
+        boolean ok = false;
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            int state = am == null ? 0 : am.getLockTaskModeState();
+            if (state != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
+                stopLockTask();
+                ok = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        Ui.toast(this, ok ? "已临时解锁（下次打开 App 会重新锁定）"
+                : "当前没有处于锁定状态");
+        refreshMain();
+    }
+
     private void maybeKiosk() {
         try {
+            if (sKioskPaused) {
+                return;                     // 用户刚点过「临时解锁一次」
+            }
             if (!Cfg.get(this).bool("kiosk_enabled")) {
                 return;
             }
             if ("none".equals(Priv.kind(this))) {
                 return;
             }
-            if (Build.VERSION.SDK_INT >= 21) {
-                startLockTask();
+            if (Build.VERSION.SDK_INT < 21) {
+                return;
             }
+            android.app.admin.DevicePolicyManager dpm =
+                    (android.app.admin.DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+            if (dpm == null || !dpm.isLockTaskPermitted(getPackageName())) {
+                // 没白名单就不锁：宁可少一层保护，也不要每次开机弹窗
+                return;
+            }
+            startLockTask();
         } catch (Throwable ignored) {
         }
     }

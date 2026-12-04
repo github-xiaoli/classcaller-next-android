@@ -266,6 +266,12 @@ public final class LocalHttp {
                 }
                 String tok = randomToken();
                 tokens.add(tok);
+                try {
+                    // 存一份到配置里：App 重启后同一个 Cookie 依然有效，
+                    // 老师不用每次开机都在浏览器里重输 PIN（退出登录会清掉）
+                    Cfg.get(ctx).update(java.util.Collections.<String, Object>singletonMap("lan_token", tok));
+                } catch (Throwable ignored) {
+                }
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
                 o.put("data", new JSONObject().put("ok", true));
@@ -277,6 +283,10 @@ public final class LocalHttp {
                 String tok = cookie(headers);
                 if (tok != null) {
                     tokens.remove(tok);
+                }
+                try {
+                    Cfg.get(ctx).update(java.util.Collections.<String, Object>singletonMap("lan_token", ""));
+                } catch (Throwable ignored) {
                 }
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
@@ -358,7 +368,18 @@ public final class LocalHttp {
 
     private boolean authed(Map<String, String> headers) {
         String tok = cookie(headers);
-        return tok != null && tokens.contains(tok);
+        if (tok == null || tok.length() == 0) {
+            return false;
+        }
+        if (tokens.contains(tok)) {
+            return true;
+        }
+        String saved = Cfg.get(ctx).str("lan_token");
+        if (saved.length() > 0 && saved.equals(tok)) {
+            tokens.add(tok);        // 命中就放回内存表，后面不用再读配置
+            return true;
+        }
+        return false;
     }
 
     private static String cookie(Map<String, String> headers) {

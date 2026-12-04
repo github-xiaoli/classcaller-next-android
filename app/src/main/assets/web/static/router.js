@@ -27,6 +27,28 @@ const CC_PAGEDEFS = {};
 let ccCurrent = null;
 let ccBusy = false;
 
+/* ---------------- 组织名称 ----------------
+ * 网页「个性化」里改的组织名称，缓存在 localStorage，
+ * 这样切页、刷新、甚至没登录时都能立刻显示，不用每次等 RPC。 */
+function applyOrg() {
+  const org = String(localStorage.getItem("cc_org") || "").trim();
+  if (!org) return;
+  const el = document.getElementById("cc-title");
+  if (el) el.textContent = org;
+  const page = CC_PAGE_TITLES[ccCurrent] || "";
+  document.title = page && page !== org ? org + " · " + page : org;
+}
+
+async function refreshOrg() {
+  try {
+    const st = await CC.api("status");
+    const name = String((st && st.org_name) || "").trim();
+    localStorage.setItem("cc_org", name);
+    applyOrg();
+  } catch (e) { /* 没登录就先不管 */ }
+}
+
+
 function registerPage(name, def) {
   CC_PAGEDEFS[name] = def || {};
 }
@@ -85,6 +107,7 @@ async function navigate(name, push, href) {
         try { history.pushState({ page: target }, "", url); } catch (err) { /* 非法地址就别改 URL */ }
       }
     }
+    applyOrg();
     markActiveNav(target);
     const def = CC_PAGEDEFS[target];
     if (def && def.init) {
@@ -146,4 +169,5 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch (e) { /* 用户取消就正常渲染页面 */ }
   }
   navigate(CC_PAGEDEFS[start] ? start : "index", false);
+  refreshOrg();
 });

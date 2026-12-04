@@ -58,6 +58,7 @@
     const el = document.getElementById("cc-title");
     if (el) el.textContent = name || "班级叫号器";
     document.title = name ? name + " · 班级叫号器" : "班级叫号器";
+    try { localStorage.setItem("cc_org", name); } catch (e) { /* 隐私模式忽略 */ }
   }
 
   function fill() {
