@@ -62,6 +62,36 @@
                 android:layout_height="wrap_content" android:text="个性化：叫号语音" />
 
             <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="组织名称（显示在网页标题和本机叫号屏上）" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/set_org_name"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input"
+                    android:hint="例如：幸福小学 三年级二班"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:maxLength="40"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/priv_org_save"
+                    style="@style/BtnPrimary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="46dp"
+                    android:layout_marginLeft="8dp"
+                    android:text="保存" />
+            </LinearLayout>
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:text="叫号语模板" />
             <EditText
                 android:id="@+id/set_phrase"
@@ -410,41 +440,6 @@
                 android:layout_height="wrap_content" android:text="设备保护（提权）" />
 
             <TextView
-                style="@style/Hint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="组织名称：锁屏上「此设备由 XXX 管理」的名字，需要设备所有者权限（Dhizuku）。" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <EditText
-                    android:id="@+id/set_org_name"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_input"
-                    android:hint="例如：三年二班教室设备"
-                    android:importantForAutofill="no"
-                    android:inputType="text"
-                    android:maxLength="40"
-                    android:paddingLeft="12dp"
-                    android:paddingRight="12dp"
-                    android:textSize="15sp" />
-
-                <Button
-                    android:id="@+id/priv_org_save"
-                    style="@style/BtnPrimary"
-                    android:layout_width="wrap_content"
-                    android:layout_height="46dp"
-                    android:layout_marginLeft="8dp"
-                    android:text="设置" />
-            </LinearLayout>
-
-            <TextView
                 android:id="@+id/priv_state"
                 style="@style/Hint"
                 android:layout_width="match_parent"
@@ -452,17 +447,38 @@
                 android:text="正在检查…" />
 
             <CheckBox
+                android:id="@+id/priv_no_lock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="禁止锁屏（含电源键）：屏幕不会锁、不会自动息屏（需要设备所有者权限）" />
+
+            <CheckBox
+                android:id="@+id/priv_kiosk_device"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="专用设备模式（额外禁止安装/卸载/管理应用；会让本 App 自己也无法更新，谨慎开启）"
+                android:textSize="13sp" />
+
+            <CheckBox
                 android:id="@+id/priv_kiosk"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="锁定为专用设备（Kiosk：屏蔽状态栏/Home/最近任务/长按电源菜单）"
+                android:text="锁定为专用设备（Kiosk：屏蔽 Home/最近任务/长按电源菜单）"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/priv_status_block"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="封住通知栏下拉（通知栏图标还在但拉不下来；默认不勾）"
                 android:textSize="13sp" />
 
             <CheckBox
                 android:id="@+id/priv_volume_lock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="锁定音量（用户改不了音量键）"
+                android:text="叫号时把音量设到指定值（用户平时仍可自己调音量）"
                 android:textSize="13sp" />
 
             <CheckBox

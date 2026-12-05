@@ -45,6 +45,8 @@ public final class Speaker {
 
     private ToneGenerator tone;
     private MediaPlayer player;
+    /** 对讲中：对讲时先不播报，防止声音回环。 */
+    private volatile boolean talking = false;
 
     /** 念到某一句话时回调（让界面横幅和语音同步）。 */
     public interface Listener {
@@ -199,6 +201,40 @@ public final class Speaker {
     }
 
     /** 入队播报。prompt=true 表示先播提示音（叫号场景）。 */
+    /**
+     * 对讲时暂停播报（避免自己的声音被麦克风收回去形成回环）。
+     *
+     * <p>对讲结束再 {@link #resumeAfterTalk()} 恢复。
+     */
+    public void pauseForTalk() {
+        talking = true;
+        try {
+            if (player != null && player.isPlaying()) {
+                player.pause();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            com.xiaoli.xhzx.classcaller.core.Store.get(ctx)
+                    .log("tts.talk", "对讲中，暂停播报避免回环");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 对讲结束，恢复播报。 */
+    public void resumeAfterTalk() {
+        talking = false;
+        try {
+            com.xiaoli.xhzx.classcaller.core.Store.get(ctx).log("tts.talk", "对讲结束，恢复播报");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 对讲中？（对讲时新来的叫号先不播，避免回环） */
+    public boolean isTalking() {
+        return talking;
+    }
+
     public void say(String text, boolean prompt) {
         say(text, prompt, "");
     }
@@ -206,6 +242,15 @@ public final class Speaker {
     /** @param tag 播完会原样回调给 {@link Done}，例如 "call:123" */
     public void say(String text, boolean prompt, String tag) {
         if (text == null || text.trim().length() == 0) {
+            return;
+        }
+        if (talking) {
+            // 对讲中：不播，避免自己被麦克风收回去
+            try {
+                com.xiaoli.xhzx.classcaller.core.Store.get(ctx)
+                        .log("tts.talk", "对讲中，暂不播报：" + text);
+            } catch (Throwable ignored) {
+            }
             return;
         }
         ensureWorker();
