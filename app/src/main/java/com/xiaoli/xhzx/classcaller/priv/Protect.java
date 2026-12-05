@@ -6,6 +6,7 @@ import android.content.Context;
 import android.os.Build;
 import android.os.UserManager;
 import android.provider.Settings;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -46,9 +47,10 @@ import java.util.List;
  */
 public final class Protect {
 
+    private static final String TAG = "Protect";
+
     /** 需要禁掉的用户限制项（键=常量名，值=实际字符串）。 */
     private static final String[][] RESTRICTIONS = new String[][]{
-            {"锁音量", UserManager.DISALLOW_ADJUST_VOLUME},
             {"禁改WiFi", UserManager.DISALLOW_CONFIG_WIFI},
             {"禁开关WiFi", UserManager.DISALLOW_CHANGE_WIFI_STATE},
             {"禁改移动网络", UserManager.DISALLOW_CONFIG_MOBILE_NETWORKS},
@@ -56,9 +58,10 @@ public final class Protect {
             {"禁重置网络", UserManager.DISALLOW_NETWORK_RESET},
             {"禁恢复出厂", UserManager.DISALLOW_FACTORY_RESET},
             {"禁安全模式", UserManager.DISALLOW_SAFE_BOOT},
-            {"禁装应用", UserManager.DISALLOW_INSTALL_APPS},
-            {"禁装未知来源", UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES},
-            {"禁卸载应用", UserManager.DISALLOW_UNINSTALL_APPS},
+            // 「禁装应用 / 禁卸载应用 / 禁应用管理」默认**不启用**：
+            // 这三条会把设备主人自己也锁在外面 —— App 升级、系统更新、紧急修复全都做不了
+            // （实测：一旦启用，连 adb install 和 adb uninstall 都会被系统拒绝）。
+            // 需要「专用设备、只准看叫号」的场合再单独勾选。
             {"禁加用户", UserManager.DISALLOW_ADD_USER},
             {"禁删用户", UserManager.DISALLOW_REMOVE_USER},
             {"禁切换用户", UserManager.DISALLOW_USER_SWITCH},
@@ -74,9 +77,7 @@ public final class Protect {
             {"禁短信", UserManager.DISALLOW_SMS},
             {"禁拨号", UserManager.DISALLOW_OUTGOING_CALLS},
             {"禁弹窗", UserManager.DISALLOW_CREATE_WINDOWS},
-            {"禁应用管理", UserManager.DISALLOW_APPS_CONTROL},
-            {"禁麦克风开关", UserManager.DISALLOW_MICROPHONE_TOGGLE},
-            {"禁摄像头开关", UserManager.DISALLOW_CAMERA_TOGGLE},
+            {"禁麦克风开关", UserManager.DISALLOW_MICROPHONE_TOGGLE},            {"禁摄像头开关", UserManager.DISALLOW_CAMERA_TOGGLE},
     };
 
     private Protect() {
@@ -195,6 +196,9 @@ public final class Protect {
         boolean doKiosk = opt.optBoolean("kiosk", true);
         boolean volumeLock = opt.optBoolean("volumeLock", true);
         boolean airplaneOff = opt.optBoolean("airplaneOff", false);
+        // 「封通知栏下拉」：默认**不封**（setStatusBarDisabled 的效果是
+        // 通知栏图标还在、但拉不下来，很容易被当成故障）。
+        boolean statusBarBlock = opt.optBoolean("statusBarBlock", false);
 
         JSONObject out = new JSONObject();
         JSONObject done = new JSONObject();
@@ -215,6 +219,24 @@ public final class Protect {
                         done.put(r[0], true);
                     } catch (Throwable e) {
                         failed.put(r[0] + "：" + e.getMessage());
+                    }
+                }
+                // 「专用设备模式」：把「不能装/卸/管应用」这三条单独收进来。
+                // 默认**不开** —— 开了以后连本 App 自己都更新不了（实测 adb install 会被拒）。
+                if (opt.optBoolean("kioskDevice", false)) {
+                    String[][] hard = {
+                            {"禁装应用", UserManager.DISALLOW_INSTALL_APPS},
+                            {"禁装未知来源", UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES},
+                            {"禁卸载应用", UserManager.DISALLOW_UNINSTALL_APPS},
+                            {"禁应用管理", UserManager.DISALLOW_APPS_CONTROL},
+                    };
+                    for (String[] r : hard) {
+                        try {
+                            dpm.addUserRestriction(admin, r[1]);
+                            done.put(r[0], true);
+                        } catch (Throwable e) {
+                            failed.put(r[0] + "：" + e.getMessage());
+                        }
                     }
                 }
             }
@@ -248,20 +270,24 @@ public final class Protect {
                 }
             }
 
-            // —— 屏幕方向：教室平板几乎都是横着挂/摆，锁成横向（API 28+ 才能写系统设置）——
-            if (opt.optBoolean("forceLandscape", true) && Build.VERSION.SDK_INT >= 28) {
-                try {
-                    dpm.setSystemSetting(admin, android.provider.Settings.System.ACCELEROMETER_ROTATION, "0");
-                    done.put("关闭自动旋转", true);
-                } catch (Throwable e) {
-                    failed.put("关闭自动旋转：" + e.getMessage());
-                }
-                try {
-                    // 0=0度 1=90度 2=180度 3=270度；1 就是横屏
-                    dpm.setSystemSetting(admin, android.provider.Settings.System.USER_ROTATION, "1");
+            // —— 屏幕方向：教室平板几乎都是横着挂/摆，锁成横向 ——
+            // 注意：不能用 setSystemSetting(USER_ROTATION)，Android 14+ 会拒绝
+            // （"device owners cannot update user_rotation"）。
+            // 新系统有 DevicePolicyManager.setUserRotation / setUserRotationSuggestion，
+            // 但那是 API 35+ 才有的，而我们 compileSdk 34，所以用反射调用（没有就跳过）。
+            if (opt.optBoolean("forceLandscape", true)) {
+                if (lockLandscapeByDpm(dpm, admin)) {
                     done.put("锁定横屏", true);
-                } catch (Throwable e) {
-                    failed.put("锁定横屏：" + e.getMessage());
+                } else if (Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        dpm.setSystemSetting(admin,
+                                android.provider.Settings.System.ACCELEROMETER_ROTATION, "0");
+                        dpm.setSystemSetting(admin,
+                                android.provider.Settings.System.USER_ROTATION, "1");
+                        done.put("锁定横屏", true);
+                    } catch (Throwable e) {
+                        failed.put("锁定横屏：" + e.getMessage());
+                    }
                 }
             }
 
@@ -285,7 +311,7 @@ public final class Protect {
                 }
             }
 
-            if (doStatusBar && Build.VERSION.SDK_INT >= 23) {
+            if (statusBarBlock && Build.VERSION.SDK_INT >= 23) {
                 try {
                     dpm.setStatusBarDisabled(admin, true);
                     done.put("禁用状态栏", true);
@@ -348,6 +374,38 @@ public final class Protect {
     }
 
     // ================================================================== 撤销
+    /**
+     * 用 DevicePolicyManager 的新接口锁横屏（反射调用）。
+     *
+     * <p>{@code setUserRotation(admin, ROTATION_90, USER_ROTATION_LOCKED)} 是 API 35+ 才有的，
+     * 我们 compileSdk 34 编译不出来，所以反射调用；系统不支持就返回 false，
+     * 由调用方退回 {@code setSystemSetting}。
+     *
+     * @return true 表示已经锁成横屏
+     */
+    private static boolean lockLandscapeByDpm(DevicePolicyManager dpm, ComponentName admin) {
+        try {
+            if (dpm == null || admin == null) {
+                return false;
+            }
+            Class<?> c = DevicePolicyManager.class;
+            java.lang.reflect.Method m = c.getMethod("setUserRotation",
+                    ComponentName.class, int.class, int.class);
+            // USER_ROTATION_LOCKED = 1，USER_ROTATION_SUGGESTION_LOCKED = 1
+            m.invoke(dpm, admin, android.view.Surface.ROTATION_90, 1);
+            try {
+                java.lang.reflect.Method ms = c.getMethod("setUserRotationSuggestion",
+                        ComponentName.class, int.class, int.class);
+                ms.invoke(dpm, admin, android.view.Surface.ROTATION_90, 1);
+            } catch (Throwable ignored) {
+            }
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "setUserRotation 不可用：" + e.getMessage());
+            return false;
+        }
+    }
+
     public static String clear(Context ctx) {
         JSONObject out = new JSONObject();
         try {
@@ -359,16 +417,30 @@ public final class Protect {
                 return out.toString();
             }
             List<String> errs = new ArrayList<String>();
+            // 全部要清的（含「专用设备模式」那几条，默认清单之外的也要清干净）
+            List<String> all = new ArrayList<String>();
             for (String[] r : RESTRICTIONS) {
+                all.add(r[1]);
+            }
+            all.add(UserManager.DISALLOW_INSTALL_APPS);
+            all.add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
+            all.add(UserManager.DISALLOW_UNINSTALL_APPS);
+            all.add(UserManager.DISALLOW_APPS_CONTROL);
+            for (String key : all) {
                 try {
-                    dpm.clearUserRestriction(admin, r[1]);
+                    dpm.clearUserRestriction(admin, key);
                 } catch (Throwable e) {
-                    errs.add(r[0] + "：" + e.getMessage());
+                    errs.add(key + "：" + e.getMessage());
                 }
             }
             try {
                 dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES);
             } catch (Throwable ignored) {
+            }
+            try {
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_ADJUST_VOLUME);
+            } catch (Throwable e) {
+                errs.add("锁音量键：" + e.getMessage());
             }
             try {
                 dpm.setOrganizationName(admin, "");       // 清掉组织名称
@@ -387,11 +459,13 @@ public final class Protect {
             if (Build.VERSION.SDK_INT >= 23) {
                 try {
                     dpm.setStatusBarDisabled(admin, false);
-                } catch (Throwable ignored) {
+                } catch (Throwable e) {
+                    errs.add("恢复状态栏：" + e.getMessage());
                 }
                 try {
                     dpm.setKeyguardDisabled(admin, false);
-                } catch (Throwable ignored) {
+                } catch (Throwable e) {
+                    errs.add("恢复锁屏：" + e.getMessage());
                 }
             }
             try {

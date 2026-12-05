@@ -107,7 +107,21 @@ public final class Priv {
     /** 把 Dhizuku 侧返回的失败项写进本进程日志（那边写不到我们的数据库）。 */
     private static void logFailures(Context ctx, JSONObject result) {
         try {
-            JSONObject failed = result == null ? null : result.optJSONObject("failed");
+            if (result == null) {
+                return;
+            }
+            // Protect 里 failed 是 JSONArray（每项是「项目：原因」），也可能被做成 JSONObject
+            org.json.JSONArray arr = result.optJSONArray("failed");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i);
+                    if (s.length() > 0) {
+                        Store.get(ctx).log("priv.fail", s);
+                    }
+                }
+                return;
+            }
+            JSONObject failed = result.optJSONObject("failed");
             if (failed == null) {
                 return;
             }

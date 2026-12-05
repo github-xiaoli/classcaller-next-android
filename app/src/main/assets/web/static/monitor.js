@@ -1,4 +1,4 @@
-﻿/* 班级监控：看摄像头 + 听声音 + 对讲
+/* 班级监控：看摄像头 + 听声音 + 对讲
  * 本机/局域网（HTTP）→ 轮询 JPEG 快照；
  * 校外（P2P）→ 摄像头/麦克风在「连接时声明」成媒体轨道，对讲走手机上行音频轨。
  */
@@ -113,27 +113,30 @@
     $("btn-stop").classList.remove("hidden");
     await saveOptions();
     if (state.remote) {
-      // 远端：画面用「快照轮询」（稳定），声音/对讲用 P2P 音频轨
+      // 远端：先确保 P2P 连上，声音/对讲用音频轨
       try {
         if (window.P2P && !P2P.isReady()) {
           await P2P.connect(P2P.savedRoom(), P2P.savedPin(), "camera");
         }
       } catch (e) { toast("连不上设备，只能看本机画面：" + e.message); }
-      startHttp();
     }
+    // 画面两种模式都靠「快照轮询」：
+    //   本机 → 走 /api/rpc（还是这台手机的摄像头）
+    //   远端 → 走 P2P 数据通道
+    // 之前本机模式这里直接 return 了，导致「开始查看」点了没反应。
+    startHttp();
   }
 
   async function stop() {
     running = false;
     clearTimeout(timer);
     clearInterval(attachTimer);
-    if (state.remote) {
-      const video = $("cam");
+    const video = $("cam");
+    if (video) {
       video.srcObject = null;
       video.classList.add("hidden");
-    } else {
-      $("cam-canvas").classList.add("hidden");
     }
+    $("cam-canvas").classList.add("hidden");
     $("cam-hint").classList.remove("hidden");
     $("cam-hint").textContent = "已停止";
     $("cam-status").textContent = "";
@@ -142,8 +145,21 @@
   }
 
   /* ------------------------------------------------------------------ 声音 */
+  /* 让手机开麦。手机端的麦克风**默认是关的**（不然会自己回环），
+   * 所以只有用户点了「听声音 / 开始对讲」才请求打开。 */
+  async function requestMic(on) {
+    try {
+      await api("media.set", { mic: !!on });
+      return true;
+    } catch (e) {
+      toast("切换麦克风失败：" + e.message);
+      return false;
+    }
+  }
+
   async function listen() {
     if (!state.remote) { toast("「听声音」要在手机/校外浏览器上用"); return; }
+    if (!(await requestMic(true))) return;
     const v = $("cam");
     if (!v.srcObject) attachRemote();
     const au = window.P2P ? P2P.audioStream() : null;
@@ -161,6 +177,7 @@
   async function startTalk() {
     if (!state.remote) { toast("对讲要在手机/校外浏览器上用"); return; }
     try {
+      await requestMic(true);
       await P2P.startTalk();
       $("btn-talk-stop").classList.remove("hidden");
       $("btn-talk").classList.add("hidden");
@@ -172,6 +189,7 @@
 
   async function stopTalk() {
     try { P2P.stopTalk(); } catch (e) { /* ignore */ }
+    await requestMic(false);
     $("btn-talk-stop").classList.add("hidden");
     $("btn-talk").classList.remove("hidden");
     $("talk-status").textContent = "已结束对讲。";

@@ -66,6 +66,9 @@ public final class Cfg {
         d.put("camera_quality", "standard");
         d.put("camera_fps", 10);
         d.put("mic_enabled", true);
+        // 麦克风是否「一连接就自动开」。默认关 —— 自动开会让这台设备的音频通路自激（回环/啸叫）。
+        // 网页点「听教室声音 / 开始对讲」时用 media.set 临时打开。
+        d.put("mic_auto_on", false);
         d.put("talk_enabled", true);
         // ---------- 提权（安卓特有） ----------
         d.put("kiosk_enabled", false);

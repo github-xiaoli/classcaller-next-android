@@ -658,14 +658,22 @@ public class SettingsTab {
         JSONObject opt = new JSONObject();
         try {
             opt.put("restrictions", true);
+            // 「禁止锁屏 / 禁状态栏 / Kiosk」是三件独立的事：
+            // 以前把前两个挂在 Kiosk 勾选框上，不勾 Kiosk 就等于不锁屏 —— 现在拆开了。
+            android.widget.CheckBox noLock = (android.widget.CheckBox) root.findViewById(R.id.priv_no_lock);
             opt.put("statusBar", privKiosk.isChecked());
-            opt.put("keyguard", privKiosk.isChecked());
+            opt.put("keyguard", noLock != null ? noLock.isChecked() : true);
+            opt.put("screenOn", noLock != null ? noLock.isChecked() : true);
             opt.put("kiosk", privKiosk.isChecked());
             opt.put("volumeLock", privVolumeLock.isChecked());
             opt.put("airplaneOff", false);
             android.widget.CheckBox dl = (android.widget.CheckBox) root.findViewById(R.id.priv_debug_lock);
             opt.put("debugLock", dl != null && dl.isChecked());
             opt.put("self_pkg", a.getPackageName());   // 锁定任务白名单要用真正的本 App 包名
+            android.widget.CheckBox sb = (android.widget.CheckBox) root.findViewById(R.id.priv_status_block);
+            opt.put("statusBarBlock", sb != null && sb.isChecked());
+            android.widget.CheckBox kd = (android.widget.CheckBox) root.findViewById(R.id.priv_kiosk_device);
+            opt.put("kioskDevice", kd != null && kd.isChecked());
         } catch (Exception ignored) {
         }
         JSONObject cfgPatch = new JSONObject();

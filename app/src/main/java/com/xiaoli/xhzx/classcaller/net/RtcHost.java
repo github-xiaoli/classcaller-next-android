@@ -1,6 +1,8 @@
 package com.xiaoli.xhzx.classcaller.net;
 
 import android.content.Context;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Log;
@@ -12,6 +14,7 @@ import com.xiaoli.xhzx.classcaller.core.Identity;
 import com.xiaoli.xhzx.classcaller.core.Json;
 import com.xiaoli.xhzx.classcaller.core.Pin;
 import com.xiaoli.xhzx.classcaller.core.SignalApi;
+import com.xiaoli.xhzx.classcaller.core.Speaker;
 import com.xiaoli.xhzx.classcaller.core.Store;
 import com.xiaoli.xhzx.classcaller.core.Tls;
 
@@ -130,6 +133,11 @@ public final class RtcHost {
         running = true;
         error = "";
         try {
+            // 建 PeerConnection 需要 factory，所以这里要建。
+            // 真正会不会打开麦克风，取决于**有没有加麦克风轨**：
+            // 以前 doCreatePeer 无条件 addTrack(麦克风) → 麦克风常驻采集 → 音频通路自激 → 回环。
+            // 现在 mic_auto_on 默认关、不加轨，麦克风轨本身也 setEnabled(false)，
+            // 所以不建 peer 麦克风就不会被打开。
             initFactory();
         } catch (Throwable e) {
             running = false;
@@ -141,6 +149,23 @@ public final class RtcHost {
         ctrlThread.start();
         ctrl = new Handler(ctrlThread.getLooper());
         client = Tls.wsClient(ctx);
+        // 本机播报时把麦克风上行静音：叫号语是从自家扬声器放出来的，
+        // 还在采集就会被收回去 —— 远端听到的就是「自己的声音」，即回声/回环。
+        if (!sSpeakListenerAdded) {
+            sSpeakListenerAdded = true;
+            Speaker.addStartListener(new Speaker.Started() {
+                @Override
+                public void onStart(String tag) {
+                    onLocalSpeaking(true);
+                }
+            });
+            Speaker.addDoneListener(new Speaker.Done() {
+                @Override
+                public void onDone(String tag) {
+                    onLocalSpeaking(false);
+                }
+            });
+        }
         startPing();
         connect();
         Store.get(ctx).log("p2p.start", "P2P 主机启动");
@@ -216,8 +241,11 @@ public final class RtcHost {
                         .setEnableInternalTracer(false)
                         .createInitializationOptions());
         adm = JavaAudioDeviceModule.builder(ctx)
-                .setUseHardwareAcousticEchoCanceler(true)
-                .setUseHardwareNoiseSuppressor(true)
+                // 关掉**硬件** AEC / 降噪：实测这台设备（MTK）开硬件音频处理时，
+                // 麦克风信号会被串到扬声器输出，形成自激回环（软件一启动就啸叫）。
+                // 改用 WebRTC 的软件 AEC（见 ensureMicTrack 里的 googEchoCancellation）。
+                .setUseHardwareAcousticEchoCanceler(false)
+                .setUseHardwareNoiseSuppressor(false)
                 .createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(adm)
@@ -273,12 +301,105 @@ public final class RtcHost {
             constraints.mandatory.add(new MediaConstraints.KeyValuePair("googNoiseSuppression", "true"));
             audioSource = factory.createAudioSource(constraints);
             micTrack = factory.createAudioTrack("ccmic0", audioSource);
+            // 关键：**默认静音**。麦克风常驻就会一直把「自己扬声器放的声音」收回去，
+            // 形成回环（啸叫）。只有真正对讲时才打开。
+            try {
+                micTrack.setEnabled(false);
+            } catch (Throwable ignored) {
+            }
             return micTrack;
         } catch (Throwable e) {
             Log.w(TAG, "麦克风轨道创建失败（可能没给权限）", e);
             return null;
         }
     }
+
+    /**
+     * 真正停掉麦克风采集。
+     *
+     * <p>为什么不能只用 {@code setEnabled(false)}：那只是「不再发包」，
+     * 底层录音硬件照样开着 —— 于是出现两个毛病：
+     * <ul>
+     *   <li>麦克风指示灯一直亮、「一旦打开就关不掉」；</li>
+     *   <li>这台设备的音频通路一开就自激 → 回环/啸叫。</li>
+     * </ul>
+     * 所以这里把轨道从所有 PeerConnection 上摘掉，并释放 AudioSource / AudioTrack，
+     * 让录音硬件真正关闭。下次要开麦时再重新创建。
+     */
+    private void stopMicCapture(Peer peer) {
+        micMutedByUser = true;
+        try {
+            List<Peer> all;
+            synchronized (peers) {
+                all = new ArrayList<Peer>(peers.values());
+            }
+            for (Peer p : all) {
+                if (p == null || p.pc == null || !p.micAdded) {
+                    continue;
+                }
+                try {
+                    for (RtpSender s : p.pc.getSenders()) {
+                        if (s != null && s.track() != null && s.track() == micTrack) {
+                            p.pc.removeTrack(s);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                p.micAdded = false;
+            }
+        } catch (Throwable ignored) {
+        }
+        // 释放音频源：录音硬件随之关闭
+        try {
+            if (micTrack != null) {
+                micTrack.dispose();
+                micTrack = null;
+            }
+            if (audioSource != null) {
+                audioSource.dispose();
+                audioSource = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        Store.get(ctx).log("p2p.mic", "麦克风已关闭（停止采集，避免回环）");
+    }
+
+    /** 开关麦克风上行。 */
+    private void setMicMuted(boolean muted) {
+        micMutedByUser = muted;
+        try {
+            AudioTrack tr = micTrack;
+            if (tr != null) {
+                // 本机正在播报时也保持静音（自己的叫号语别被收回去）
+                tr.setEnabled(!muted && !sSpeaking);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 本机播报时把上行静音。
+     *
+     * <p>叫号语是从本机扬声器放出来的，如果这时麦克风还在采集上行，
+     * 远端就会听到「自己的声音被收回去」——听起来就是回声/回环。
+     */
+    private static volatile boolean sSpeaking = false;
+
+    private void onLocalSpeaking(boolean speaking) {
+        sSpeaking = speaking;
+        try {
+            if (micTrack != null) {
+                // 只有在「网页要听/要说」时（mic 未被静音）才在播报期间关掉上行
+                micTrack.setEnabled(!speaking && !micMutedByUser);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 用户层面要求静音（网页没开麦）时置 true。 */
+    private static volatile boolean micMutedByUser = true;
+    /** 播报联动监听只注册一次。 */
+    private static boolean sSpeakListenerAdded = false;
 
     // ================================================================== 信令
     private String signalQuery() {
@@ -507,6 +628,20 @@ public final class RtcHost {
     private void onRemoteOffer(JSONObject msg) {
         final String from = msg.optString("from");
         Peer p = peers.get(from);
+        if (p != null) {
+            // 重协商里如果对方撤掉了麦克风轨，说明对讲结束
+            JSONObject sdp0 = msg.optJSONObject("sdp");
+            String sd = sdp0 == null ? "" : sdp0.optString("sdp", "");
+            if (sd.indexOf("a=sendrecv") < 0 && sd.indexOf("a=sendonly") < 0
+                    && sd.indexOf("a=recvonly") < 0) {
+                p.talkActive = false;
+                setMicMuted(true);           // 对讲结束 → 立刻关麦
+                try {
+                    Speaker.get(ctx).resumeAfterTalk();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         if (p == null || p.pc == null) {
             return;
         }
@@ -562,6 +697,8 @@ public final class RtcHost {
         PeerConnection pc;
         DataChannel dc;
         boolean authorized;
+        /** 对方正在对我们说话（对讲中）。 */
+        boolean talkActive;
         final boolean wantsCamera;      // id 后缀 _c 表示「班级监控」
         boolean micAdded;
         int retries;                 // 通道没开时重建次数（最多 1 次，防止死循环）
@@ -588,7 +725,7 @@ public final class RtcHost {
                 media.put("screen", !wantsCamera);
                 media.put("camera", wantsCamera);
                 media.put("mic", micAdded);
-                media.put("talk", false);
+                media.put("talk", talkActive);
                 o.put("media", media);
             } catch (Exception ignored) {
             }
@@ -632,12 +769,18 @@ public final class RtcHost {
                 error = "PeerConnection 创建失败";
                 return;
             }
-            // 远端页面「听声音」用的就是这条音频轨
-            AudioTrack mic = ensureMicTrack();
-            if (mic != null) {
-                RtpSender sender = peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
-                if (sender != null) {
-                    peer.micAdded = true;
+            // 麦克风**不自动开**。
+            // 以前建 peer 就 addTrack(麦克风)，于是手机一有连接就持续采集；
+            // 这台设备（MTK 平台）的音频通路一旦打开，麦克风信号会被串到扬声器上，
+            // 表现就是「软件一启动就自己回环/啸叫」。
+            // 现在改成按需开启：网页点「听教室声音」「开始对讲」时通过 media.set 请求。
+            if (Cfg.get(ctx).bool("mic_auto_on")) {
+                AudioTrack mic = ensureMicTrack();
+                if (mic != null) {
+                    RtpSender sender = peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
+                    if (sender != null) {
+                        peer.micAdded = true;
+                    }
                 }
             }
             DataChannel.Init init = new DataChannel.Init();
@@ -831,10 +974,19 @@ public final class RtcHost {
 
         @Override
         public void onAddTrack(RtpReceiver receiver, MediaStream[] mediaStreams) {
-            // 对讲：远端把手机麦克风推过来，音频设备模块会自动从扬声器放出来
+            // 对讲：远端（浏览器）把它的麦克风推过来，手机从扬声器放出来。
+            // 关键：这里**绝不能**打开手机自己的麦克风 ——
+            // 手机把浏览器的声音放出来、麦克风又收回去上传给浏览器，就是死循环（回环）。
             if (receiver != null && receiver.track() != null
                     && "audio".equals(receiver.track().kind())) {
+                peer.talkActive = true;
                 Store.get(ctx).log("p2p.talk", "对讲开始：" + peer.id);
+                setMicMuted(true);           // 对讲时手机只听不说
+                try {
+                    // 同时把本机播报停下：不然两个声音混在一起
+                    Speaker.get(ctx).pauseForTalk();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }
@@ -856,6 +1008,11 @@ public final class RtcHost {
                 p.pc.dispose();
             }
         } catch (Exception ignored) {
+        }
+        setMicMuted(true);                   // 设备离开 → 关麦
+        try {
+            Speaker.get(ctx).resumeAfterTalk();
+        } catch (Throwable ignored) {
         }
         Store.get(ctx).log("p2p.peer", "设备离开：" + viewerId);
     }
@@ -974,7 +1131,7 @@ public final class RtcHost {
                 media.put("screen", !peer.wantsCamera);
                 media.put("camera", peer.wantsCamera);
                 media.put("mic", peer.micAdded);
-                media.put("talk", false);
+                media.put("talk", peer.talkActive);
                 o.put("media", media);
             } catch (Exception ignored) {
             }
@@ -982,8 +1139,11 @@ public final class RtcHost {
             return;
         }
         if ("media.set".equals(cmd)) {
-            boolean wantMic = payload.has("mic") ? payload.optBoolean("mic")
-                    : payload.optBoolean("camera") || payload.optBoolean("mic", true);
+            // 麦克风**必须显式要求**才开。
+            // 以前这里默认 true，于是网页一连上（监控模式也会带 camera=true），
+            // 手机麦克风就一直采集上行；而手机又把收到的远端音频从扬声器放出来，
+            // 浏览器再放、麦克风再收 —— 形成**声音回环**（一开软件就啸叫）。
+            boolean wantMic = payload.optBoolean("mic", false);
             try {
                 if (wantMic && !peer.micAdded && peer.pc != null) {
                     AudioTrack mic = ensureMicTrack();
@@ -991,6 +1151,8 @@ public final class RtcHost {
                             : peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
                     if (sender != null) {
                         peer.micAdded = true;
+                        // 网页明确要求开麦了 → 打开采集
+                        setMicMuted(false);
                         peer.pc.createOffer(new CreateSdpObserver() {
                             @Override
                             public void onCreateSuccess(SessionDescription sdp) {
@@ -1014,11 +1176,21 @@ public final class RtcHost {
                         }, mediaConstraints());
                     }
                 }
+                // 要开麦：打开轨；不要开麦：**真正停掉采集**。
+                // 注意：AudioTrack.setEnabled(false) 只是「不发包」，底层录音硬件还在跑
+                // （ADM 看到有 AudioSource 就会开麦）—— 那正是「麦克风一旦打开就关不掉」
+                // 以及设备音频通路自激（回环）的原因。所以关麦要把轨道摘掉、释放音频源。
+                if (wantMic) {
+                    setMicMuted(false);
+                } else {
+                    stopMicCapture(peer);
+                }
                 JSONObject o = new JSONObject();
                 JSONObject media = new JSONObject();
                 media.put("screen", !peer.wantsCamera);
                 media.put("camera", peer.wantsCamera);
-                media.put("mic", peer.micAdded);
+                media.put("mic", wantMic);
+                media.put("talk", peer.talkActive);
                 o.put("media", media);
                 sendOk(peer, reqId, o);
             } catch (Exception e) {
