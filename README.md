@@ -68,7 +68,30 @@
 | Android SDK | platform **34** + build-tools **34.0.0** | `compileSdk 34`、`targetSdk 34`、`minSdk 21` |
 | Gradle | 8.9（用仓库自带 wrapper 即可） | |
 
-### 3.2 本机构建
+### 3.2 正式发布：云端编译（GitHub Actions）
+
+**正式发版一律走云端**，本机只用来快速调试：
+
+1. 改好代码，提交并打标签：
+   ```powershell
+   git add -A; git commit -m "描述"
+   git tag v0.2.9
+   git push origin main --tags
+   ```
+2. GitHub Actions（`.github/workflows/android.yml`）自动：
+   - JDK 21 + setup-android 装 SDK；
+   - 跑 `python3 tools/check_contract.py` —— **核对网页调用的每个命令安卓端都有实现**
+     （页面加了新命令却忘了实现，CI 会直接失败，避免线上点了没反应）；
+   - 编译 debug / release 两个 APK；
+   - 把 APK 挂到该标签的 Release 上。
+
+   Release 地址：<https://github.com/github-xiaoli/classcaller-next-android/releases>
+
+> 标签已经存在、又想重新出包时：把标签挪到新提交
+> （`PATCH /repos/{owner}/{repo}/git/refs/tags/{tag}`，`force=true`），
+> 或者删掉标签重打 —— Actions 只在标签**新建**时发布 Release。
+
+### 3.3 本机构建（仅调试用）
 
 ```powershell
 # 推荐的本地脚本：会把源码镜像到纯 ASCII 路径再编译（中文路径下 aapt2 容易出怪问题）
@@ -81,7 +104,10 @@ gradlew.bat assembleRelease
 
 产物：`app/build/outputs/apk/release/app-release.apk`（脚本会复制到 `dist/`）。
 
-### 3.3 签名
+> 本地脚本编译成功后，**正式发版仍以云端 CI 出的包为准**。
+> 本地构建只是快一点、方便插上设备马上试。
+
+### 3.4 签名
 
 仓库里的 `keystore/test-release.jks` 是**测试签名**（口令都是 `android`，别名 `classcaller`），
 按需求「签名用安卓测试签」：可以直接安装、可以覆盖升级，但**不能上架应用商店**。
@@ -89,7 +115,7 @@ gradlew.bat assembleRelease
 > 想换成自己的密钥：改 `app/build.gradle` 的 `signingConfigs.release`，
 > 或在 CI 里用 secrets 覆盖。
 
-### 3.4 前端页面怎么来的
+### 3.5 前端页面怎么来的
 
 `app/src/main/assets/web` 里是**已提交**的上游前端渲染产物（局域网版）。
 上游页面更新时重新生成：
@@ -181,10 +207,24 @@ app/src/main/java/com/xiaoli/xhzx/classcaller/
 > 本 App **不会把自己申请成设备所有者**（这样不会和 Dhizuku 抢、也不会让用户混淆），
 > 提权只有 Dhizuku 这一条路。
 
-能禁的：音量键、WiFi/移动数据/飞行模式开关、装应用、恢复出厂、安全模式、多用户、
-USB 传文件、状态栏下拉、锁屏、Home/最近任务/**长按电源菜单**（Kiosk）。
+能禁的：WiFi/移动数据/飞行模式开关、恢复出厂、安全模式、多用户、USB 传文件、
+锁屏（含电源键）、Home/最近任务/**长按电源菜单**（Kiosk）、断网检测告警。
+
+默认**不**禁的（避免把设备主人自己也锁在外面，每一项都能在设置页单独勾上）：
+
+| 选项 | 默认 | 说明 |
+| --- | --- | --- |
+| 专用设备模式（禁装/卸/管应用） | 关 | 开了以后**连本 App 自己都更新不了**（adb install 会被系统拒），维护前务必先撤销 |
+| 封住通知栏下拉 | 关 | 效果是通知栏图标还在、但拉不下来，很容易被当成故障 |
+| 锁死音量键 | 关 | 需求只是「叫号时把音量设到指定值」，平时应该让用户自己调 |
 
 禁不了的（任何软件都禁不了，别信厂商宣传）：物理长按电源 8~10 秒硬重启、拔电池、拔 SIM、关路由器。
+
+> **踩坑提醒**：一旦把「专用设备模式」打开而没撤销，设备会变成「装不了任何包」，
+> 连 `adb install` 都失败。应急办法（设备有 root 时）：
+> `adb shell su -c 'am force-stop com.rosan.dhizuku'` —— 停掉唯一能写策略的进程，限制就不再被维持。
+
+> 详细清单（含每条问题的现象 / 根因 / 绕开办法）见 **[docs/已知问题.md](docs/已知问题.md)**。
 
 ---
 
@@ -212,8 +252,10 @@ USB 传文件、状态栏下拉、锁屏、Home/最近任务/**长按电源菜�
 | 提示「设备识别码未在云端登记」 | 云端名册里没有这台设备 | 同上，App 会自动重新申领一次 |
 | 局域网打不开 | 手机和浏览器不在同一网段 / 端口被占 | 看「设置 → 网络」里的地址；端口会自动顺延，以页面显示为准 |
 | 监控黑屏 | 没给摄像头权限，或摄像头被别的应用占用 | 给权限；把别的相机应用关掉 |
-| 没声音 | 手机没装中文语音包，且在线语音失败 | 设置里把引擎改成「只用系统语音」并在系统里装中文语音包 |
+| 没声音 | 手机没装中文语音包，且在线语音失败 | 设置里把引擎改成「只用系统语音」并在系统里装中文语音包；在线语音走 edge → 百度 → 系统 TTS 三级回退 |
+| 网页「听教室声音」点了没声音 | **手机麦克风默认是关的**（防回环） | 需要听/对讲时网页会通过 `media.set {mic:true}` 显式请求开麦；若仍无声音，看 App 日志里有没有 `p2p.mic` |
 | 装不上（解析包错误） | 已经装过别的签名版本 | 先卸载旧版再装 |
+| 装不上（User restriction prevents installing） | 保护生效时开了「专用设备模式」 | 见 [docs/已知问题.md](docs/已知问题.md) 的 P1-4；设备有 root 可 `adb shell su -c 'am force-stop com.rosan.dhizuku'` |
 
 日志都在 App 的「日志」页；崩溃记录在 `日志` 页底部。
 
