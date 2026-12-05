@@ -147,6 +147,12 @@ public final class Api {
             if ("cameras.list".equals(c)) {
                 return camerasList();
             }
+            if ("media.set".equals(c)) {
+                return mediaSet(p);
+            }
+            if ("media.state".equals(c)) {
+                return mediaState();
+            }
             if ("camera.set".equals(c)) {
                 return cameraSet(p);
             }
@@ -601,6 +607,43 @@ public final class Api {
         o.put("fps", cfg().num("camera_fps"));
         o.put("mic", cfg().bool("mic_enabled"));
         o.put("talk", cfg().bool("talk_enabled"));
+        return o;
+    }
+
+    /**
+     * 媒体开关（网页「班级监控」页用）。
+     *
+     * <p>网页点「听教室声音 / 开始对讲」时会发 {@code media.set {mic:true/false}}，
+     * 手机据此**真正开关麦克风采集**（不是只停发包）——不然麦克风一开就关不掉，
+     * 而且这台设备的音频通路会自激（回环）。
+     */
+    private JSONObject mediaSet(JSONObject p) throws Exception {
+        boolean wantMic = p.optBoolean("mic", false);
+        Map<String, Object> patch = new java.util.HashMap<String, Object>();
+        patch.put("mic_enabled", wantMic);
+        cfg().update(patch);
+        try {
+            com.xiaoli.xhzx.classcaller.net.RtcHost.get(ctx).setLocalMic(wantMic);
+        } catch (Throwable e) {
+            log("media.set", "切换麦克风失败：" + e.getMessage());
+        }
+        JSONObject o = new JSONObject();
+        o.put("media", mediaState().optJSONObject("media"));
+        return o;
+    }
+
+    /** 当前媒体状态（网页用它显示「麦克风开/关」）。 */
+    private JSONObject mediaState() {
+        JSONObject media = new JSONObject();
+        JSONObject o = new JSONObject();
+        try {
+            media.put("screen", false);
+            media.put("camera", true);
+            media.put("mic", cfg().bool("mic_enabled"));
+            media.put("talk", cfg().bool("talk_enabled"));
+            o.put("media", media);
+        } catch (Exception ignored) {
+        }
         return o;
     }
 

@@ -326,7 +326,7 @@ public final class RtcHost {
      * 所以这里把轨道从所有 PeerConnection 上摘掉，并释放 AudioSource / AudioTrack，
      * 让录音硬件真正关闭。下次要开麦时再重新创建。
      */
-    private void stopMicCapture(Peer peer) {
+    private void stopMicCapture() {
         micMutedByUser = true;
         try {
             List<Peer> all;
@@ -362,6 +362,26 @@ public final class RtcHost {
         } catch (Throwable ignored) {
         }
         Store.get(ctx).log("p2p.mic", "麦克风已关闭（停止采集，避免回环）");
+    }
+
+    /**
+     * 本机麦克风开关（网页「班级监控」页的「听教室声音 / 开始对讲」会调它）。
+     *
+     * <p>开 = 真正打开采集；关 = **真正停止采集**（摘轨 + 释放 AudioSource）。
+     * 只用 setEnabled(false) 不够：那只停发包、录音硬件还在跑，
+     * 于是「麦克风一开就关不掉」，而且这台设备的音频通路会自激（回环）。
+     */
+    public void setLocalMic(boolean on) {
+        try {
+            if (on) {
+                micMutedByUser = false;
+                setMicMuted(false);
+            } else {
+                stopMicCapture();
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "切换本机麦克风失败", e);
+        }
     }
 
     /** 开关麦克风上行。 */
@@ -1183,7 +1203,7 @@ public final class RtcHost {
                 if (wantMic) {
                     setMicMuted(false);
                 } else {
-                    stopMicCapture(peer);
+                    stopMicCapture();
                 }
                 JSONObject o = new JSONObject();
                 JSONObject media = new JSONObject();
