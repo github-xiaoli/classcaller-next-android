@@ -25,8 +25,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.12";
-    public static final String VERSION_CODE = "14";
+    public static final String VERSION_NAME = "0.2.13";
+    public static final String VERSION_CODE = "15";
 
     private static Context app;
     private static Api api;
@@ -99,12 +99,23 @@ public final class Core {
     private static void syncOrgName() {
         try {
             final String org = Cfg.get(app).str("org_name");
-            if (org == null || org.trim().length() == 0) {
-                return;
-            }
+            final boolean hasOrg = org != null && org.trim().length() > 0;
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    // ① 维护性保险：没开「专用设备模式」就解除安装/卸载限制。
+                    //    这几条一旦误开，连 App 自己都更新不了，只能手动来救。
+                    try {
+                        if (!Cfg.get(app).bool("kiosk_device")) {
+                            org.json.JSONObject c = new org.json.JSONObject();
+                            c.put("clearInstallLock", true);
+                            com.xiaoli.xhzx.classcaller.priv.Priv.apply(app, c);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (!hasOrg) {
+                        return;
+                    }
                     try {
                         org.json.JSONObject opt = new org.json.JSONObject();
                         opt.put("org_name", org.trim());

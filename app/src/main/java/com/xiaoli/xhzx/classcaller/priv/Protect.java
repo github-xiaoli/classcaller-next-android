@@ -182,6 +182,51 @@ public final class Protect {
      * @return 结果 JSON（含每一项的成功/失败原因）
      */
     /**
+     * 清掉「禁装 / 禁卸 / 禁应用管理」三条限制（保住可维护性）。
+     *
+     * <p>这三条会把设备主人自己也锁在外面：生效后连 {@code adb install} 都会被系统拒绝，
+     * 只能进 App 手动撤销。设备有 root 时的应急办法是停掉唯一能写策略的进程：
+     * {@code adb shell su -c 'am force-stop com.rosan.dhizuku'}。
+     */
+    public static String clearInstallLock(Context ctx) {
+        JSONObject out = new JSONObject();
+        JSONObject done = new JSONObject();
+        try {
+            DevicePolicyManager dpm = dpm(ctx);
+            ComponentName admin = dpm == null ? null : findAdmin(dpm);
+            if (dpm == null || admin == null) {
+                out.put("ok", false);
+                out.put("error", "没有设备所有者权限");
+                return out.toString();
+            }
+            String[] keys = {
+                    UserManager.DISALLOW_INSTALL_APPS,
+                    UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
+                    UserManager.DISALLOW_UNINSTALL_APPS,
+                    UserManager.DISALLOW_APPS_CONTROL,
+            };
+            String[] names = {"禁装应用", "禁装未知来源", "禁卸载应用", "禁应用管理"};
+            for (int i = 0; i < keys.length; i++) {
+                try {
+                    dpm.clearUserRestriction(admin, keys[i]);
+                    done.put(names[i], "已解除");
+                } catch (Throwable e) {
+                    done.put(names[i], "失败：" + e.getMessage());
+                }
+            }
+            out.put("ok", true);
+            out.put("done", done);
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(e.getMessage()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    /**
      * 重启设备（需要设备所有者权限，Android 7.0+ 才有 {@code dpm.reboot}）。
      */
     public static String reboot(Context ctx) {
@@ -223,6 +268,12 @@ public final class Protect {
         // 所以要在解析完参数后立刻分出去。
         if (opt.optBoolean("reboot", false)) {
             return reboot(ctx);
+        }
+        // 「确保可维护」：把「禁装/禁卸/禁应用管理」三条清掉。
+        // 这三条一旦生效，连 App 自己都更新不了（adb install 都会被系统拒），
+        // 只有设备主人手动来撤销才能救 —— 所以启动时兜一次，避免把自己锁死。
+        if (opt.optBoolean("clearInstallLock", false)) {
+            return clearInstallLock(ctx);
         }
         // 「禁 USB 调试」默认关闭：一开 adb 就断，连自己都没法排障。
         // 专用设备部署时再手动打开（打开后要恢复，必须在本 App 里点「撤销全部限制」）。

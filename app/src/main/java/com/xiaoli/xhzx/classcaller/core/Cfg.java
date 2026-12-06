@@ -72,6 +72,9 @@ public final class Cfg {
         d.put("talk_enabled", true);
         // ---------- 提权（安卓特有） ----------
         d.put("kiosk_enabled", false);
+        // 「专用设备模式」：额外禁掉安装/卸载/应用管理。默认关 ——
+        // 开了以后连本 App 自己都更新不了，维护前必须先撤销。
+        d.put("kiosk_device", false);
         d.put("lan_token", "");
         d.put("write_settings_asked", false);   // 是否已经引导过「修改系统设置」授权          // 局域网登录用的 Cookie，存起来重启后仍有效
         return d;
