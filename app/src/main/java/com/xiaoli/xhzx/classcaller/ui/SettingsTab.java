@@ -66,7 +66,6 @@ public class SettingsTab {
 
     private final TextView privState;
     private final CheckBox privKiosk;
-    private final CheckBox privVolumeLock;
     private final TextView privDetail;
     private final TextView aboutVersion;
 
@@ -104,7 +103,6 @@ public class SettingsTab {
 
         privState = (TextView) root.findViewById(R.id.priv_state);
         privKiosk = (CheckBox) root.findViewById(R.id.priv_kiosk);
-        privVolumeLock = (CheckBox) root.findViewById(R.id.priv_volume_lock);
         privDetail = (TextView) root.findViewById(R.id.priv_detail);
         aboutVersion = (TextView) root.findViewById(R.id.about_version);
 
@@ -399,8 +397,7 @@ public class SettingsTab {
                         + android.os.Build.VERSION.RELEASE + "（API "
                         + android.os.Build.VERSION.SDK_INT + "）");
                 privKiosk.setChecked(cfg.optBoolean("kiosk_enabled", false));
-                privVolumeLock.setChecked(cfg.optBoolean("volume_enabled", false));
-                loading = false;
+                        loading = false;
                 updatePreview();
             }
         });
@@ -665,7 +662,8 @@ public class SettingsTab {
             opt.put("keyguard", noLock != null ? noLock.isChecked() : true);
             opt.put("screenOn", noLock != null ? noLock.isChecked() : true);
             opt.put("kiosk", privKiosk.isChecked());
-            opt.put("volumeLock", privVolumeLock.isChecked());
+            // 音量开关就只有「个性化 → 叫号时切换系统音量」这一处（设备保护里那个重复项已删除）
+            opt.put("volumeLock", volumeEnabled.isChecked());
             opt.put("airplaneOff", false);
             android.widget.CheckBox dl = (android.widget.CheckBox) root.findViewById(R.id.priv_debug_lock);
             opt.put("debugLock", dl != null && dl.isChecked());
@@ -679,7 +677,10 @@ public class SettingsTab {
         JSONObject cfgPatch = new JSONObject();
         try {
             cfgPatch.put("kiosk_enabled", privKiosk.isChecked());
-            cfgPatch.put("volume_enabled", privVolumeLock.isChecked());
+            // 注意：**不要**在这里写 volume_enabled。
+            // 「叫号时是否切换音量」是「个性化」里的设置，以前这里用设备保护卡片上那个
+            // 重复的勾选框回写，结果用户明明没勾，点一次「立即应用保护」就被打开 ——
+            // 表现为「我没设置叫号切换音量，音量还是被改了」。
         } catch (Exception ignored) {
         }
         ApiTask.fire(a, "settings.set", cfgPatch, null);

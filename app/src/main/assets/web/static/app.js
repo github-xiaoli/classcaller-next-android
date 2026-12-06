@@ -285,3 +285,22 @@
   },
 });
 })();
+
+/* ---- 重启（重启软件 / 重启设备）---- */
+document.addEventListener("click", async (ev) => {
+  const t = ev.target;
+  if (!t || !t.id) return;
+  if (t.id !== "btn-restart-app" && t.id !== "btn-restart-device") return;
+  const isDevice = t.id === "btn-restart-device";
+  const ask = isDevice
+    ? "确定要重启整台设备吗？叫号会中断，重启大约需要一分钟。"
+    : "确定要重启叫号软件吗？叫号会中断几秒。";
+  if (!confirm(ask)) return;
+  if (!confirm("再确认一次：" + ask)) return;
+  const cmd = isDevice ? "system.reboot" : "system.restart_app";
+  try {
+    const r = await CC.api(cmd, {});
+    if (r && r.ok === false) { CC.toast(r.error || "重启失败"); return; }
+    CC.toast(isDevice ? "设备正在重启…" : "软件正在重启…");
+  } catch (e) { CC.toast("重启失败：" + e.message); }
+});

@@ -158,6 +158,16 @@ public final class Priv {
         }
     }
 
+    /** 重启设备（需要设备所有者权限，走 Dhizuku 用户服务）。 */
+    public static JSONObject reboot(Context ctx) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("reboot", true);
+        } catch (Exception ignored) {
+        }
+        return apply(ctx, o);
+    }
+
     public static JSONObject clear(Context ctx) {
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {

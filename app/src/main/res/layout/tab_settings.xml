@@ -475,13 +475,6 @@
                 android:textSize="13sp" />
 
             <CheckBox
-                android:id="@+id/priv_volume_lock"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="叫号时把音量设到指定值（用户平时仍可自己调音量）"
-                android:textSize="13sp" />
-
-            <CheckBox
                 android:id="@+id/priv_debug_lock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

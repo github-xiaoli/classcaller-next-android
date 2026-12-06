@@ -313,19 +313,27 @@ public final class Speaker {
             promptSound(cfg);
         }
         notifyStart2(job.tag);   // 开播 → 屏幕切到这条
-        int times = Math.max(1, Math.min(10, intOf(cfg.get("play_count"), 1)));
-        for (int i = 0; i < times; i++) {
-            speakOnce(job.text, cfg, i == 0);
+        try {
+            int times = Math.max(1, Math.min(10, intOf(cfg.get("play_count"), 1)));
+            for (int i = 0; i < times; i++) {
+                speakOnce(job.text, cfg, i == 0);
+            }
+        } finally {
+            // 必须放 finally：中间抛异常也要通知「播完了」。
+            // 以前异常时这里不执行，「正在播音」的标志就永远停在 true，
+            // 连带把麦克风轨一直压成 disabled —— 表现为「系统显示在用麦克风，
+            // 但浏览器一点声音都收不到」。
+            notifyDone(job.tag);
         }
-        notifyDone(job.tag);          // 播完了 → 主界面可以显示下一个学号
     }
 
     /**
      * 播报前的音频准备。
      *
-     * <p>实测（联想 TB310FU / 安卓 16）：媒体流可能是 **muted**、音量也可能是 0，
-     * 这时就算语音合成成功也不会有声音。所以每次都先解除静音；
-     * 开了「叫号时切换系统音量」就按设置值，否则至少保证音量不是 0。
+     * <p><b>尊重设置</b>：只有勾了「叫号时切换系统音量」才去改音量。
+     * 以前这里还有一条「音量太低就临时调到 70%」的兜底，用户明确反馈
+     * 「我没设置叫号切换音量，还是被改了」—— 所以现在一律不动音量，
+     * 唯一保留的是**解除静音**（静音状态下滑块等于没声，属于故障而非偏好）。
      */
     private void prepareAudio(java.util.Map<String, Object> cfg) {
         try {
@@ -337,13 +345,8 @@ public final class Speaker {
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
                 Store.get(ctx).log("tts.unmute", "媒体流之前是静音的，已解除");
             }
-            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             if (boolOf(cfg.get("volume_enabled"))) {
                 setMusicVolume(ctx, intOf(cfg.get("volume"), 100));
-            } else if (cur <= Math.max(1, max / 20)) {
-                setMusicVolume(ctx, 70);
-                Store.get(ctx).log("tts.volume", "音量太低（" + cur + "/" + max + "），已临时调到 70%");
             }
         } catch (Throwable ignored) {
         }

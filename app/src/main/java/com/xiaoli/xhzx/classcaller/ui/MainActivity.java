@@ -206,6 +206,15 @@ public class MainActivity extends Activity {
                         showScreen("settings");
                     }
                 });
+        View restartBtn = findViewById(R.id.main_restart_btn);
+        if (restartBtn != null) {
+            restartBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askRestart();
+                }
+            });
+        }
         ((TextView) findViewById(R.id.secondary_back)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -216,7 +225,7 @@ public class MainActivity extends Activity {
 
         // 白底 + 系统主题色（按钮、状态栏）
         Skin.apply(this,
-                new int[]{R.id.main_settings_btn, R.id.secondary_back},
+                new int[]{R.id.main_settings_btn, R.id.main_restart_btn, R.id.secondary_back},
                 new int[]{R.id.main_bottom_line});
         // 学号统一红色（SevenSegView 默认就是红色，这里不再跟主题色走）
         View sp = findViewById(R.id.splash_spinner);
@@ -389,6 +398,151 @@ public class MainActivity extends Activity {
             Thread.sleep(ms);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    // ================================================================== 重启
+    /**
+     * 「重启」按钮：① 先问重启设备还是重启软件；② 再滑动确认一次才真执行。
+     *
+     * <p>为什么要两道：设备挂在教室墙上/讲台上，误触很常见，
+     * 一旦误重启（尤其整机）会打断上课。滑动那一步单点不会触发。
+     */
+    private void askRestart() {
+        final String[] items = {"重启软件（只重新启动叫号器）", "重启设备（整台平板重启）"};
+        try {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("重启")
+                    .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface d, int which) {
+                            if (which == 0) {
+                                confirmSlide("确认重启软件？", "按住圆点，向右滑到底",
+                                        new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                restartApp();
+                                            }
+                                        });
+                            } else {
+                                confirmSlide("确认重启设备？", "按住圆点，向右滑到底",
+                                        new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                restartDevice();
+                                            }
+                                        });
+                            }
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        } catch (Throwable e) {
+            toast("打不开重启菜单：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 第二步确认：滑动条。
+     */
+    private void confirmSlide(String title, String hint, final Runnable action) {
+        try {
+            SlideToConfirmView slide = new SlideToConfirmView(this);
+            slide.setHint(hint);
+            try {
+                slide.setFillColor(Skin.accent(this));
+            } catch (Throwable ignored) {
+            }
+
+            int pad = (int) (20 * getResources().getDisplayMetrics().density);
+            android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+            box.setPadding(pad, pad, pad, pad);
+
+            TextView t = new TextView(this);
+            t.setText(title);
+            t.setTextSize(16f);
+            t.setPadding(0, 0, 0, (int) (14 * getResources().getDisplayMetrics().density));
+            box.addView(t);
+            box.addView(slide, new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) (56 * getResources()
+                    .getDisplayMetrics().density)));
+
+            final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                    .setView(box)
+                    .setNegativeButton("取消", null)
+                    .create();
+            slide.setOnConfirmed(new SlideToConfirmView.OnConfirmed() {
+                @Override
+                public void onConfirmed() {
+                    try {
+                        dlg.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                    action.run();
+                }
+            });
+            dlg.show();
+        } catch (Throwable e) {
+            toast("打不开确认框：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 重启软件。
+     *
+     * <p><b>不杀进程</b>：早先的写法是「闹钟约好一会儿再拉起自己 + killProcess」，
+     * 但 Android 12+ 的 {@code AlarmManager.set()} 是非精确闹钟，可能延迟很久才触发，
+     * 结果就是「点了重启，软件再也不出来」。改成进程内重启：
+     * 停掉网络服务 → 清掉启动标记 → 重新进一次主界面。
+     * 用户看到的效果和重开 App 一样，但绝不会回不来。
+     */
+    private void restartApp() {
+        try {
+            toast("正在重启软件…");
+            com.xiaoli.xhzx.classcaller.core.Store.get(this).log("restart", "用户点「重启软件」");
+            // 1) 停掉网络服务（P2P / 局域网 / 网络监听），释放端口与信令
+            com.xiaoli.xhzx.classcaller.Core.stopAll(this);
+            // 2) 清掉「已启动」标记，让界面重新走一遍启动流程
+            sStarted = false;
+            // 3) 重新进入主界面（清掉旧栈，像刚启动一样）
+            Intent i = new Intent(this, MainActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            finish();
+        } catch (Throwable e) {
+            toast("重启软件失败：" + e.getMessage());
+        }
+    }
+
+    /** 重启设备：要设备所有者权限（Dhizuku）。 */
+    private void restartDevice() {
+        toast("正在请求重启设备…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final org.json.JSONObject r =
+                        com.xiaoli.xhzx.classcaller.priv.Priv.reboot(MainActivity.this);
+                final boolean ok = r != null && r.optBoolean("ok");
+                final String msg = r == null ? "没有响应"
+                        : (ok ? "设备正在重启…" : r.optString("error", "重启失败"));
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast(msg);
+                    }
+                });
+                if (ok) {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this).log("restart", "用户点「重启设备」");
+                }
+            }
+        }).start();
+    }
+
+    private void toast(String msg) {
+        try {
+            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
         }
     }
 
