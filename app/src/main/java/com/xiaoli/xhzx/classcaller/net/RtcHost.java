@@ -264,6 +264,54 @@ public final class RtcHost {
                     public void onWebRtcAudioTrackStop() {
                     }
                 })
+                // 麦克风电平自检：把采到的 PCM 峰值定期写进日志。
+                // 排查「浏览器没声音」时，这一条能直接区分是
+                // 「麦克风采到静音（系统把录音静音了/硬件没开）」还是「采到声音但没传出去」。
+                .setSamplesReadyCallback(new JavaAudioDeviceModule.SamplesReadyCallback() {
+                    private long lastLogMs = 0;
+                    private int peakMax = 0;
+                    private int peakMin = 0;
+
+                    @Override
+                    public void onWebRtcAudioRecordSamplesReady(
+                            JavaAudioDeviceModule.AudioSamples samples) {
+                        try {
+                            byte[] data = samples.getData();
+                            if (data == null || data.length < 2) {
+                                return;
+                            }
+                            int peak = 0;
+                            // 16bit 小端：取绝对值最大的样本
+                            for (int i = 0; i + 1 < data.length; i += 2) {
+                                int v = (short) ((data[i] & 0xFF) | (data[i + 1] << 8));
+                                int a = Math.abs(v);
+                                if (a > peak) {
+                                    peak = a;
+                                }
+                            }
+                            if (peak > peakMax) {
+                                peakMax = peak;
+                            }
+                            if (peak < peakMin || peakMin == 0) {
+                                peakMin = peak;
+                            }
+                            long now = System.currentTimeMillis();
+                            if (lastLogMs == 0) {
+                                lastLogMs = now;
+                                return;
+                            }
+                            if (now - lastLogMs >= 2000) {
+                                Store.get(ctx).log("p2p.miclevel",
+                                        "麦克风电平 峰值=" + peakMax + " 最低=" + peakMin
+                                                + (peakMax == 0 ? "（全零！系统可能把录音静音了）" : ""));
+                                lastLogMs = now;
+                                peakMax = 0;
+                                peakMin = 0;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                })
                 .createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(adm)
