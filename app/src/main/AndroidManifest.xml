@@ -62,6 +62,12 @@
 
 
         <!-- 开机自启：先把 P2P / 局域网服务拉起来 -->
+        <!-- 麦克风前台服务：界面不在前台时也能录音（否则系统会把后台录音静音） -->
+        <service
+            android:name=".core.AudioKeepAlive"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

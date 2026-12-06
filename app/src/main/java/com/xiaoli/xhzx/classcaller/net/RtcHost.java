@@ -382,6 +382,10 @@ public final class RtcHost {
         } catch (Throwable ignored) {
         }
         Store.get(ctx).log("p2p.mic", "麦克风已关闭（停止采集，避免回环）");
+        try {
+            com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.stop(ctx);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -405,6 +409,12 @@ public final class RtcHost {
         }
         peer.micAdded = true;
         setMicMuted(false);
+        // 让录音跑在前台服务里：否则界面一旦被顶到后台，系统会把录音静音
+        // （日志里表现为 rec update ... silenced），浏览器就听不到声音了。
+        try {
+            com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.start(ctx);
+        } catch (Throwable ignored) {
+        }
         Store.get(ctx).log("p2p.mic", "麦克风已开启（新增音轨并重新协商）");
         peer.pc.createOffer(new CreateSdpObserver() {
             @Override
@@ -440,6 +450,10 @@ public final class RtcHost {
         try {
             if (on) {
                 micMutedByUser = false;
+                try {
+                    com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.start(ctx);
+                } catch (Throwable ignored) {
+                }
                 List<Peer> all;
                 synchronized (peers) {
                     all = new ArrayList<Peer>(peers.values());
@@ -501,30 +515,28 @@ public final class RtcHost {
         try {
             AudioTrack tr = micTrack;
             if (tr != null) {
-                // 本机正在播报时也保持静音（自己的叫号语别被收回去）
-                tr.setEnabled(!muted && !sSpeaking);
+                // **只听用户意图**：不再掺「本机是否在播报」这个条件。
+                // 以前这里是 setEnabled(!muted && !sSpeaking)，一旦 sSpeaking 卡在 true
+                // （播报中途异常就不会再发「播完了」），麦克风轨就永远 disabled ——
+                // 系统显示「正在使用麦克风」，浏览器却一点声音收不到。
+                tr.setEnabled(!muted);
+                Store.get(ctx).log("p2p.mic", "麦克风轨 enabled=" + tr.enabled());
             }
         } catch (Throwable ignored) {
         }
     }
 
     /**
-     * 本机播报时把上行静音。
+     * 本机播报状态变化。
      *
-     * <p>叫号语是从本机扬声器放出来的，如果这时麦克风还在采集上行，
-     * 远端就会听到「自己的声音被收回去」——听起来就是回声/回环。
+     * <p>叫号语是从本机扬声器放出来的，播报期间让远端听到会像回声；
+     * 但这只是「锦上添花」，**绝不能**因为标志卡住就把麦克风永久关死。
+     * 所以这里只记录状态，不再去动麦克风轨。
      */
     private static volatile boolean sSpeaking = false;
 
     private void onLocalSpeaking(boolean speaking) {
         sSpeaking = speaking;
-        try {
-            if (micTrack != null) {
-                // 只有在「网页要听/要说」时（mic 未被静音）才在播报期间关掉上行
-                micTrack.setEnabled(!speaking && !micMutedByUser);
-            }
-        } catch (Throwable ignored) {
-        }
     }
 
     /** 用户层面要求静音（网页没开麦）时置 true。 */

@@ -25,8 +25,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.10";
-    public static final String VERSION_CODE = "12";
+    public static final String VERSION_NAME = "0.2.11";
+    public static final String VERSION_CODE = "13";
 
     private static Context app;
     private static Api api;
@@ -84,6 +84,56 @@ public final class Core {
             com.xiaoli.xhzx.classcaller.http.LocalHttp.get(app).start();
         } catch (Throwable e) {
             Log.w(TAG, "局域网服务启动失败", e);
+        }
+        syncOrgName();
+    }
+
+    /**
+     * 启动时把「组织名称」重新同步到系统。
+     *
+     * <p>为什么要每次启动都做：系统里的组织名（锁屏上「此设备由 XXX 管理」）
+     * 会因为重装、Dhizuku 重新激活、撤销限制等操作被清掉，
+     * 光在设置页保存一次不够 —— 用户重装后会发现名字又没了。
+     * 所以启动时按配置里存的 `org_name` 再写一遍（没配置就跳过）。
+     */
+    private static void syncOrgName() {
+        try {
+            final String org = Cfg.get(app).str("org_name");
+            if (org == null || org.trim().length() == 0) {
+                return;
+            }
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        org.json.JSONObject opt = new org.json.JSONObject();
+                        opt.put("org_name", org.trim());
+                        org.json.JSONObject r =
+                                com.xiaoli.xhzx.classcaller.priv.Priv.apply(app, opt);
+                        boolean ok = r != null && r.optBoolean("ok");
+                        com.xiaoli.xhzx.classcaller.core.Store.get(app).log("priv.org",
+                                "启动同步组织名称「" + org.trim() + "」："
+                                        + (ok ? "成功" : "跳过/失败（可能没有设备所有者权限）"));
+                    } catch (Throwable e) {
+                        Log.w(TAG, "同步组织名称失败", e);
+                    }
+                }
+            }, "org-sync").start();
+        } catch (Throwable e) {
+            Log.w(TAG, "同步组织名称失败", e);
+        }
+    }
+
+    /** 「重启软件」用：把网络相关的服务全停掉（不杀进程）。 */
+    public static synchronized void stopAll(Context ctx) {
+        ensure(ctx);
+        try {
+            com.xiaoli.xhzx.classcaller.net.RtcHost.get(app).stop();
+        } catch (Throwable ignored) {
+        }
+        try {
+            com.xiaoli.xhzx.classcaller.http.LocalHttp.get(app).stop();
+        } catch (Throwable ignored) {
         }
     }
 

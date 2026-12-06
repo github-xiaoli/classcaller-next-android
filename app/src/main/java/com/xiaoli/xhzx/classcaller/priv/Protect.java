@@ -181,6 +181,37 @@ public final class Protect {
      *                    "kiosk":true,"volumeLock":true,"airplaneOff":false}}
      * @return 结果 JSON（含每一项的成功/失败原因）
      */
+    /**
+     * 重启设备（需要设备所有者权限，Android 7.0+ 才有 {@code dpm.reboot}）。
+     */
+    public static String reboot(Context ctx) {
+        JSONObject out = new JSONObject();
+        try {
+            DevicePolicyManager dpm = dpm(ctx);
+            ComponentName admin = dpm == null ? null : findAdmin(dpm);
+            if (dpm == null || admin == null) {
+                out.put("ok", false);
+                out.put("error", "没有设备所有者权限，无法重启设备（请用 Dhizuku 授权）");
+                return out.toString();
+            }
+            if (Build.VERSION.SDK_INT < 24) {
+                out.put("ok", false);
+                out.put("error", "系统版本太低（Android 7.0 以下）不支持软件重启设备");
+                return out.toString();
+            }
+            dpm.reboot(admin);
+            out.put("ok", true);
+            out.put("done", "正在重启设备");
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", "重启失败：" + e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
     public static String apply(Context ctx, String optionsJson) {
         JSONObject opt = new JSONObject();
         try {
@@ -188,6 +219,11 @@ public final class Protect {
         } catch (Exception ignored) {
         }
         boolean doRestrictions = opt.optBoolean("restrictions", true);
+        // 「重启设备」是一个**独立动作**：不能顺手把全部限制再套一遍，
+        // 所以要在解析完参数后立刻分出去。
+        if (opt.optBoolean("reboot", false)) {
+            return reboot(ctx);
+        }
         // 「禁 USB 调试」默认关闭：一开 adb 就断，连自己都没法排障。
         // 专用设备部署时再手动打开（打开后要恢复，必须在本 App 里点「撤销全部限制」）。
         boolean debugLock = opt.optBoolean("debugLock", false);

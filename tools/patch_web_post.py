@@ -211,6 +211,66 @@ def fix_cc_autoreconnect(out: str) -> None:
         print("  + cc.js: 补上 armAutoReconnect（断线自动重连）")
 
 
+def add_restart_card(out: str) -> None:
+    """在「个性化」页加一块「重启设备」：重启软件 / 重启设备（都要二次确认）。"""
+    p = os.path.join(out, "partials", "settings.html")
+    try:
+        t = read(p)
+    except Exception:
+        # 远端产物可能把 partials 直接内联进 html，兜底去 settings.html 找
+        p = os.path.join(out, "settings.html")
+        try:
+            t = read(p)
+        except Exception:
+            return
+    if "btn-restart-device" in t:
+        return
+    card = """    <h2>重启</h2>
+    <p class="hint">重启会中断当前的叫号和监控；点了之后还要再确认一次。</p>
+    <div class="form-grid">
+      <button id="btn-restart-app" class="btn">重启软件（只重启叫号器）</button>
+      <button id="btn-restart-device" class="btn">重启设备（整台平板）</button>
+    </div>
+"""
+    anchor = '    <div class="modal-foot" style="padding-left:0"><button id="btn-save-personal"'
+    if anchor in t:
+        t = t.replace(anchor, card + anchor, 1)
+        write(p, t)
+        print("  + settings.html: 加「重启」卡片")
+
+    # 事件绑定：挂在 document 上，切页也不会丢
+    js = os.path.join(out, "static", "app.js")
+    try:
+        a = read(js)
+    except Exception:
+        return
+    if "btn-restart-device" in a:
+        return
+    block = """
+/* ---- 重启（重启软件 / 重启设备）---- */
+document.addEventListener("click", async (ev) => {
+  const t = ev.target;
+  if (!t || !t.id) return;
+  if (t.id !== "btn-restart-app" && t.id !== "btn-restart-device") return;
+  const isDevice = t.id === "btn-restart-device";
+  const ask = isDevice
+    ? "确定要重启整台设备吗？叫号会中断，重启大约需要一分钟。"
+    : "确定要重启叫号软件吗？叫号会中断几秒。";
+  if (!confirm(ask)) return;
+  if (!confirm("再确认一次：" + ask)) return;
+  const cmd = isDevice ? "system.reboot" : "system.restart_app";
+  try {
+    const r = await CC.api(cmd, {});
+    if (r && r.ok === false) { CC.toast(r.error || "重启失败"); return; }
+    CC.toast(isDevice ? "设备正在重启…" : "软件正在重启…");
+  } catch (e) { CC.toast("重启失败：" + e.message); }
+});
+"""
+    a = a + block
+    write(js, a)
+    print("  + app.js: 加重启按钮事件")
+
+
 def apply_all(out: str) -> None:
     add_org_field(out)
     hide_pages(out)
@@ -218,6 +278,7 @@ def apply_all(out: str) -> None:
     fix_wording(out)
     patch_p2p_reauth(out)
     fix_cc_autoreconnect(out)
+    add_restart_card(out)
     print("post-patch:", os.path.basename(out), "（组织名称 / 删除内网服务页）")
 
 

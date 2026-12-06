@@ -153,6 +153,13 @@ public final class Api {
             if ("media.state".equals(c)) {
                 return mediaState();
             }
+            if ("system.reboot".equals(c)) {
+                // 重启整台设备（要设备所有者权限）
+                return com.xiaoli.xhzx.classcaller.priv.Priv.reboot(ctx);
+            }
+            if ("system.restart_app".equals(c)) {
+                return systemRestartApp();
+            }
             if ("camera.set".equals(c)) {
                 return cameraSet(p);
             }
@@ -607,6 +614,44 @@ public final class Api {
         o.put("fps", cfg().num("camera_fps"));
         o.put("mic", cfg().bool("mic_enabled"));
         o.put("talk", cfg().bool("talk_enabled"));
+        return o;
+    }
+
+    /**
+     * 网页上点「重启软件」：重启全部服务并把界面重新拉起来。
+     *
+     * <p>不杀进程 —— 杀了以后如果本 App 不是主屏幕应用，就再也回不来了
+     * （教室里那台设备必须能自己恢复）。
+     */
+    private JSONObject systemRestartApp() {
+        JSONObject o = new JSONObject();
+        try {
+            log("restart", "网页请求重启软件");
+            com.xiaoli.xhzx.classcaller.Core.stopAll(ctx);
+            try {
+                Thread.sleep(350);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            com.xiaoli.xhzx.classcaller.Core.start(ctx);
+            try {
+                android.content.Intent i = new android.content.Intent(ctx,
+                        com.xiaoli.xhzx.classcaller.ui.MainActivity.class);
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                ctx.startActivity(i);
+            } catch (Throwable e) {
+                log("restart", "界面重新拉起失败（后台限制），服务已重启：" + e.getMessage());
+            }
+            o.put("ok", true);
+            o.put("done", "软件正在重启");
+        } catch (Throwable e) {
+            try {
+                o.put("ok", false);
+                o.put("error", "重启失败：" + e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
         return o;
     }
 
