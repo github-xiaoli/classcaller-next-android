@@ -677,6 +677,10 @@ public class SettingsTab {
         JSONObject cfgPatch = new JSONObject();
         try {
             cfgPatch.put("kiosk_enabled", privKiosk.isChecked());
+            // 记住「专用设备模式」的勾选状态：启动时据此决定要不要自动解除安装限制
+            android.widget.CheckBox kd2 =
+                    (android.widget.CheckBox) root.findViewById(R.id.priv_kiosk_device);
+            cfgPatch.put("kiosk_device", kd2 != null && kd2.isChecked());
             // 注意：**不要**在这里写 volume_enabled。
             // 「叫号时是否切换音量」是「个性化」里的设置，以前这里用设备保护卡片上那个
             // 重复的勾选框回写，结果用户明明没勾，点一次「立即应用保护」就被打开 ——
