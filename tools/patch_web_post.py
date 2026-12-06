@@ -271,6 +271,69 @@ document.addEventListener("click", async (ev) => {
     print("  + app.js: 加重启按钮事件")
 
 
+def fix_monitor_listen_audio(out: str) -> None:
+    """修「听教室声音」没声音。
+
+    两个原因叠加：
+    1. `srcObject` 只在有**视频轨**时才创建；只点「听声音」时它是 null，音轨无处可挂。
+    2. 音轨是**异步到达**的（先 media.set → 手机加轨 → 重新协商 → 远端轨才出现），
+       原来只在点击的那一刻挂一次，那时还拿不到轨。
+    实测：远端 inbound-rtp audio 确实有数据（bytesReceived 一直在涨），但页面静音。
+    """
+    p = os.path.join(out, "static", "monitor.js")
+    try:
+        t = read(p)
+    except Exception:
+        return
+    if "cc-listen-fix-v2" in t:
+        return
+    i = t.find("  async function listen() {")
+    j = t.find("  async function startTalk() {", i if i >= 0 else 0)
+    if i < 0 or j < 0:
+        return
+    new_fn = """  /* cc-listen-fix-v2：只开声音时也要能播出来（音轨异步到达，需要轮询挂载） */
+  async function listen() {
+    if (!state.remote) { toast("「听声音」要在手机/校外浏览器上用"); return; }
+    if (!(await requestMic(true))) return;
+    const v = $("cam");
+    if (!v.srcObject) attachRemote();
+    if (!v.srcObject) v.srcObject = new MediaStream();
+    const attach = () => {
+      const a = window.P2P ? P2P.audioStream() : null;
+      if (!a) return false;
+      const tr = a.getAudioTracks();
+      if (!tr.length) return false;
+      tr.forEach((t) => {
+        if (!v.srcObject.getAudioTracks().includes(t)) v.srcObject.addTrack(t);
+      });
+      v.muted = false;
+      v.volume = 1;
+      v.play().catch(() => {});
+      return true;
+    };
+    let ok = attach();
+    if (!ok) {
+      const st = $("talk-status");
+      if (st) st.textContent = "正在打开设备麦克风…";
+      for (let i = 0; i < 20 && !ok; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        ok = attach();
+      }
+    }
+    const st2 = $("talk-status");
+    if (st2) {
+      st2.textContent = ok
+        ? "正在听设备那里的声音"
+        : "没拿到声音：检查设备的麦克风权限，或麦克风是否被别的应用占用";
+    }
+  }
+
+"""
+    t = t[:i] + new_fn + t[j:]
+    write(p, t)
+    print("  + monitor.js: 修「听教室声音」（异步挂载音轨）")
+
+
 def apply_all(out: str) -> None:
     add_org_field(out)
     hide_pages(out)
@@ -279,6 +342,7 @@ def apply_all(out: str) -> None:
     patch_p2p_reauth(out)
     fix_cc_autoreconnect(out)
     add_restart_card(out)
+    fix_monitor_listen_audio(out)
     print("post-patch:", os.path.basename(out), "（组织名称 / 删除内网服务页）")
 
 

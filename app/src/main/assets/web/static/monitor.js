@@ -157,21 +157,41 @@
     }
   }
 
+  /* cc-listen-fix-v2：只开声音时也要能播出来（音轨异步到达，需要轮询挂载） */
   async function listen() {
     if (!state.remote) { toast("「听声音」要在手机/校外浏览器上用"); return; }
     if (!(await requestMic(true))) return;
     const v = $("cam");
     if (!v.srcObject) attachRemote();
-    const au = window.P2P ? P2P.audioStream() : null;
-    if (v.srcObject && au) {
-      au.getAudioTracks().forEach((t) => {
+    if (!v.srcObject) v.srcObject = new MediaStream();
+    const attach = () => {
+      const a = window.P2P ? P2P.audioStream() : null;
+      if (!a) return false;
+      const tr = a.getAudioTracks();
+      if (!tr.length) return false;
+      tr.forEach((t) => {
         if (!v.srcObject.getAudioTracks().includes(t)) v.srcObject.addTrack(t);
       });
+      v.muted = false;
+      v.volume = 1;
+      v.play().catch(() => {});
+      return true;
+    };
+    let ok = attach();
+    if (!ok) {
+      const st = $("talk-status");
+      if (st) st.textContent = "正在打开设备麦克风…";
+      for (let i = 0; i < 20 && !ok; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        ok = attach();
+      }
     }
-    v.muted = false;                 // 这次是用户点的按钮，解除静音不会被拦
-    v.volume = 1;
-    await v.play().catch(() => {});
-    $("talk-status").textContent = v.muted ? "静音中" : "正在听教室里的声音";
+    const st2 = $("talk-status");
+    if (st2) {
+      st2.textContent = ok
+        ? "正在听设备那里的声音"
+        : "没拿到声音：检查设备的麦克风权限，或麦克风是否被别的应用占用";
+    }
   }
 
   async function startTalk() {

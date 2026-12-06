@@ -164,6 +164,12 @@ public class MainActivity extends Activity {
     };
     /** 每个进程只跑一次启动流程（横竖屏切换会重建 Activity，不能重放启动页）。 */
     private static boolean sStarted;
+
+    /** 网页请求「重启软件」时用这个广播通知界面自己重建。 */
+    public static final String ACTION_RESTART_UI =
+            "com.xiaoli.xhzx.classcaller.RESTART_UI";
+
+    private android.content.BroadcastReceiver restartReceiver;
     /** 这一次运行里是否被「临时解锁」过：解锁后不再自动重新锁定，重启 App 才恢复。 */
     private static boolean sKioskPaused;
     /** 文字自适应的布局监听只挂一次。 */
@@ -247,6 +253,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        registerRestartReceiver();
         forceLandscape();
         dismissKeyguard();
         handler.removeCallbacks(poll);
@@ -269,6 +276,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try {
+            if (restartReceiver != null) {
+                unregisterReceiver(restartReceiver);
+                restartReceiver = null;
+            }
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
         Speaker.removeStartListener(speakerStarted);
         Speaker.removeDoneListener(speakerDone);
@@ -401,6 +415,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 注册「网页请求重启软件」的广播（界面自己重建，不靠后台拉起）。 */
+    private void registerRestartReceiver() {
+        try {
+            if (restartReceiver != null) {
+                return;
+            }
+            restartReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context c, Intent i) {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this)
+                            .log("restart", "网页请求重启软件 → 重建界面");
+                    doRestartUi();
+                }
+            };
+            android.content.IntentFilter f = new android.content.IntentFilter(ACTION_RESTART_UI);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(restartReceiver, f, android.content.Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(restartReceiver, f);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ================================================================== 重启
     /**
      * 「重启」按钮：① 先问重启设备还是重启软件；② 再滑动确认一次才真执行。
@@ -491,27 +529,34 @@ public class MainActivity extends Activity {
     /**
      * 重启软件。
      *
-     * <p><b>不杀进程</b>：早先的写法是「闹钟约好一会儿再拉起自己 + killProcess」，
-     * 但 Android 12+ 的 {@code AlarmManager.set()} 是非精确闹钟，可能延迟很久才触发，
-     * 结果就是「点了重启，软件再也不出来」。改成进程内重启：
-     * 停掉网络服务 → 清掉启动标记 → 重新进一次主界面。
-     * 用户看到的效果和重开 App 一样，但绝不会回不来。
+     * <p>做法：停服务 → 清启动标记 → {@code recreate()}，即界面自己重建一遍
+     * （重新走启动页、重新初始化服务）。用户看到的就是「软件重启了」。
+     *
+     * <p>为什么不用「新开一个界面 / 杀进程」：Android 10+ 限制后台启动界面，
+     * 从网页触发时 {@code startActivity} 常常被静默拦掉，结果是「点了没反应」；
+     * 而杀进程后如果本 App 不是主屏幕应用就再也回不来。
      */
     private void restartApp() {
         try {
             toast("正在重启软件…");
             com.xiaoli.xhzx.classcaller.core.Store.get(this).log("restart", "用户点「重启软件」");
-            // 1) 停掉网络服务（P2P / 局域网 / 网络监听），释放端口与信令
-            com.xiaoli.xhzx.classcaller.Core.stopAll(this);
-            // 2) 清掉「已启动」标记，让界面重新走一遍启动流程
-            sStarted = false;
-            // 3) 重新进入主界面（清掉旧栈，像刚启动一样）
-            Intent i = new Intent(this, MainActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(i);
-            finish();
+            doRestartUi();
         } catch (Throwable e) {
             toast("重启软件失败：" + e.getMessage());
+        }
+    }
+
+    /** 停服务 + 重建界面（设备本机按钮和网页请求共用）。 */
+    private void doRestartUi() {
+        try {
+            com.xiaoli.xhzx.classcaller.Core.stopAll(this);
+        } catch (Throwable ignored) {
+        }
+        sStarted = false;
+        try {
+            recreate();
+        } catch (Throwable e) {
+            toast("界面重建失败：" + e.getMessage());
         }
     }
 

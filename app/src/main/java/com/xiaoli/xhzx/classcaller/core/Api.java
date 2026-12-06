@@ -634,14 +634,16 @@ public final class Api {
                 Thread.currentThread().interrupt();
             }
             com.xiaoli.xhzx.classcaller.Core.start(ctx);
+            // 让当前界面**自己重建**（走一遍启动页 → 主界面）。
+            // 不能靠 ctx.startActivity：Android 10+ 限制后台启动界面，
+            // 点了会「什么都没发生」，用户以为没重启。
             try {
-                android.content.Intent i = new android.content.Intent(ctx,
-                        com.xiaoli.xhzx.classcaller.ui.MainActivity.class);
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                ctx.startActivity(i);
+                android.content.Intent ui = new android.content.Intent(
+                        com.xiaoli.xhzx.classcaller.ui.MainActivity.ACTION_RESTART_UI);
+                ui.setPackage(ctx.getPackageName());
+                ctx.sendBroadcast(ui);
             } catch (Throwable e) {
-                log("restart", "界面重新拉起失败（后台限制），服务已重启：" + e.getMessage());
+                log("restart", "通知界面上失败：" + e.getMessage());
             }
             o.put("ok", true);
             o.put("done", "软件正在重启");
