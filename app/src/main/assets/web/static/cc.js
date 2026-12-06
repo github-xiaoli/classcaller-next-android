@@ -79,6 +79,22 @@ const CC = (() => {
   }
 
 
+  /* 断线看门狗：连过一次之后，若通道掉了就自动重连。
+     上游 cc.js 只调用了这个函数却没定义，导致连上后所有命令都抛异常。 */
+  let autoReconnectTimer = null;
+  function armAutoReconnect() {
+    if (autoReconnectTimer) return;
+    autoReconnectTimer = setInterval(function () {
+      try {
+        if (!window.P2P || P2P.isReady()) return;
+        const room = P2P.savedRoom ? P2P.savedRoom() : "";
+        const pin = P2P.savedPin ? P2P.savedPin() : "";
+        if (!room) return;
+        P2P.connect(room, pin, window.__CC_MODE || "screen").catch(function () {});
+      } catch (e) { /* 忽略 */ }
+    }, 8000);
+  }
+
   let promptDismissed = false;   // 用户关过一次连接框 → 不再自动弹，避免每次切页都卡在弹窗上
 
   async function ensureP2P() {

@@ -175,12 +175,49 @@ def patch_p2p_reauth(out: str) -> None:
     write(p, src)
 
 
+def fix_cc_autoreconnect(out: str) -> None:
+    """补上缺失的 armAutoReconnect()。
+
+    上游 cc.js 的 ensureP2P() 连上之后会调 armAutoReconnect()，但这个函数
+    **从来没定义过** —— 于是连上之后每个 RPC 都抛
+    `armAutoReconnect is not defined`，摄像头列表、听教室声音、对讲全部失效，
+    浏览器只表现为「点了没反应、没有声音」。这里补一个断线看门狗实现。
+    """
+    p = os.path.join(out, "static", "cc.js")
+    t = read(p)
+    if "function armAutoReconnect" in t:
+        return
+    anchor = "  let promptDismissed = false;"
+    impl = """  /* 断线看门狗：连过一次之后，若通道掉了就自动重连。
+     上游 cc.js 只调用了这个函数却没定义，导致连上后所有命令都抛异常。 */
+  let autoReconnectTimer = null;
+  function armAutoReconnect() {
+    if (autoReconnectTimer) return;
+    autoReconnectTimer = setInterval(function () {
+      try {
+        if (!window.P2P || P2P.isReady()) return;
+        const room = P2P.savedRoom ? P2P.savedRoom() : "";
+        const pin = P2P.savedPin ? P2P.savedPin() : "";
+        if (!room) return;
+        P2P.connect(room, pin, window.__CC_MODE || "screen").catch(function () {});
+      } catch (e) { /* 忽略 */ }
+    }, 8000);
+  }
+
+"""
+    if anchor in t:
+        t = t.replace(anchor, impl + anchor, 1)
+        write(p, t)
+        print("  + cc.js: 补上 armAutoReconnect（断线自动重连）")
+
+
 def apply_all(out: str) -> None:
     add_org_field(out)
     hide_pages(out)
     patch_router(out)
     fix_wording(out)
     patch_p2p_reauth(out)
+    fix_cc_autoreconnect(out)
     print("post-patch:", os.path.basename(out), "（组织名称 / 删除内网服务页）")
 
 

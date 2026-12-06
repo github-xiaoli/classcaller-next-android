@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,28 @@ def prepare() -> None:
                    check=True)
     n = sum(len(files) for _d, _s, files in os.walk(OUT))
     print("远端版产物：%s（%d 个文件）" % (OUT, n))
+    bump_asset_version(OUT)
+
+
+def bump_asset_version(out: str) -> None:
+    """把 HTML 里的 ?v=xxx 换成新的版本号，强制浏览器重新下载静态资源。
+
+    Cloudflare Pages 的静态资源会被浏览器缓存，页面里的脚本 URL 如果不变，
+    用户改了网页也看不到（一直是旧 JS）。每次发布都换一次版本号最省事。
+    """
+    import time as _t
+    ver = "b" + _t.strftime("%m%d%H%M")
+    n = 0
+    for name in os.listdir(out):
+        if not name.endswith(".html"):
+            continue
+        fp = os.path.join(out, name)
+        s = io.open(fp, encoding="utf-8").read()
+        new, k = re.subn(r"(\?v=)[0-9A-Za-z.]+", r"\g<1>" + ver, s)
+        if k:
+            io.open(fp, "w", encoding="utf-8", newline="").write(new)
+            n += k
+    print("静态资源版本号 -> %s（改了 %d 处）" % (ver, n))
 
 
 def deploy() -> None:
