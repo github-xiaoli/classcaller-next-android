@@ -1,5 +1,38 @@
 # 更新记录
 
+## v0.2.10（对讲 / 听教室声音 修复）
+
+**「无法对讲、两边都没声音」的真凶有三个，全部修掉：**
+
+1. **网页里 `armAutoReconnect` 从来没定义过**（上游的锅）。
+   `cc.js` 的 `ensureP2P()` 连上之后会调它，于是**连接建立之后每一个 RPC 都抛
+   `armAutoReconnect is not defined`** —— 摄像头列表、听教室声音、对讲全部失效，
+   表现就是「点了没反应、没有声音」。已在 `tools/patch_web_post.py` 里补上断线看门狗实现。
+
+2. **麦克风轨被一道错误的门禁挡住**。
+   `ensureMicTrack()` 里有 `if (!cfg.mic_enabled) return null;`，
+   而 `mic_enabled` 只是「网页想不想听」的状态记录。它一旦为 false，
+   之后所有开麦请求都**静默失败**（日志只有一句"麦克风轨创建失败"）。
+   已去掉这道门禁，改由调用方（用户点按钮）决定。
+
+3. **对讲音频走错了音频流且媒体流被静音**。
+   WebRTC 默认按「语音通话」放音（`STREAM_VOICE_CALL`，走听筒那套），
+   而这台设备 `STREAM_MUSIC` 还是 `Muted: true` —— 对讲通了也听不见。
+   已改为 `AudioAttributes.USAGE_MEDIA`（走扬声器），并在对讲开始时
+   显式解除静音、把媒体音量拉到 80%。
+
+**另外**：
+- 「听教室声音」现在会在没有音轨时**新建音轨并重新协商**（以前只 setEnabled，浏览器根本收不到轨）。
+- 静态资源版本号改为每次部署自动变化，避免用户被浏览器缓存卡在旧 JS 上。
+
+**真机验证（联想 TB310FU）**
+- 听教室声音：手机 `Number of active recording sessions: 1`、`verifyAudioConfig: PASS`，
+  浏览器收到 `audio:live` 音轨。
+- 对讲（用振荡器模拟麦克风）：手机日志
+  `对讲开始 → 放音准备：STREAM_MUSIC 音量 3→12 → 扬声器开始放音`，
+  `WebRtcAudioTrackExternal: startPlayout`，`STREAM_MUSIC: Muted: false`，
+  输出线程 `1 Tracks of which 1 are active`。
+
 ## v0.2.9（一批 bug 修复）
 
 **P0 声音回环（最严重）** —— 软件一启动就自己啸叫，跟浏览器没关系：

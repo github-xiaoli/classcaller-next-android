@@ -28,6 +28,7 @@ import org.webrtc.MediaConstraints;
 import org.webrtc.MediaStream;
 import org.webrtc.PeerConnection;
 import org.webrtc.PeerConnectionFactory;
+import org.webrtc.audio.JavaAudioDeviceModule;
 import org.webrtc.RtpReceiver;
 import org.webrtc.RtpSender;
 import org.webrtc.SdpObserver;
@@ -246,6 +247,23 @@ public final class RtcHost {
                 // 改用 WebRTC 的软件 AEC（见 ensureMicTrack 里的 googEchoCancellation）。
                 .setUseHardwareAcousticEchoCanceler(false)
                 .setUseHardwareNoiseSuppressor(false)
+                // 远端音频（对讲）走**媒体流**从扬声器放出来。
+                // WebRTC 默认按「语音通话」处理，会走 STREAM_VOICE_CALL（听筒那套），
+                // 教室平板上就变成「对讲了但没声音」。改成 USAGE_MEDIA 才走 STREAM_MUSIC。
+                .setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                .setAudioTrackStateCallback(new JavaAudioDeviceModule.AudioTrackStateCallback() {
+                    @Override
+                    public void onWebRtcAudioTrackStart() {
+                        Store.get(ctx).log("p2p.talk", "扬声器开始放音（对讲音频已在播放）");
+                    }
+
+                    @Override
+                    public void onWebRtcAudioTrackStop() {
+                    }
+                })
                 .createAudioDeviceModule();
         factory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(adm)
@@ -291,9 +309,11 @@ public final class RtcHost {
         if (micTrack != null) {
             return micTrack;
         }
-        if (!Cfg.get(ctx).bool("mic_enabled")) {
-            return null;
-        }
+        // 注意：这里**不能**再用 Cfg 的 mic_enabled 当门禁。
+        // 那个开关只是「网页想不想听」的状态记录，而真正决定要不要建轨的是调用方
+        // （网页点了「听教室声音 / 开始对讲」）。以前这里加了门禁，
+        // 结果 mic_enabled 一旦被置成 false，之后所有开麦请求都会静默失败 →
+        // 「对讲了但没声音、听教室声音也没声音」。
         try {
             MediaConstraints constraints = new MediaConstraints();
             constraints.mandatory.add(new MediaConstraints.KeyValuePair("googEchoCancellation", "true"));
@@ -365,22 +385,113 @@ public final class RtcHost {
     }
 
     /**
+     * 把本机麦克风轨加到某个 peer 上（已在就跳过），并重新协商。
+     *
+     * <p>「听教室声音」靠的就是这条上行轨 —— 不重新协商的话浏览器那边收不到任何音频。
+     */
+    private void addMicToPeer(final Peer peer) {
+        if (peer == null || peer.pc == null || peer.micAdded) {
+            return;
+        }
+        final AudioTrack mic = ensureMicTrack();
+        if (mic == null) {
+            Store.get(ctx).log("p2p.mic", "麦克风轨创建失败（可能没有录音权限）");
+            return;
+        }
+        RtpSender sender = peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
+        if (sender == null) {
+            Store.get(ctx).log("p2p.mic", "addTrack 失败");
+            return;
+        }
+        peer.micAdded = true;
+        setMicMuted(false);
+        Store.get(ctx).log("p2p.mic", "麦克风已开启（新增音轨并重新协商）");
+        peer.pc.createOffer(new CreateSdpObserver() {
+            @Override
+            public void onCreateSuccess(SessionDescription sdp) {
+                Peer p = peer;
+                if (p.pc == null) {
+                    return;
+                }
+                p.pc.setLocalDescription(new SimpleSdpObserver(), sdp);
+                try {
+                    JSONObject out = new JSONObject();
+                    out.put("type", "offer");
+                    out.put("to", p.id);
+                    JSONObject s = new JSONObject();
+                    s.put("type", "offer");
+                    s.put("sdp", sdp.description);
+                    out.put("sdp", s);
+                    sendSignal(out);
+                } catch (Exception ignored) {
+                }
+            }
+        }, mediaConstraints());
+    }
+
+    /**
      * 本机麦克风开关（网页「班级监控」页的「听教室声音 / 开始对讲」会调它）。
      *
-     * <p>开 = 真正打开采集；关 = **真正停止采集**（摘轨 + 释放 AudioSource）。
-     * 只用 setEnabled(false) 不够：那只停发包、录音硬件还在跑，
-     * 于是「麦克风一开就关不掉」，而且这台设备的音频通路会自激（回环）。
+     * <p>开 = **没有轨就先建轨、加到所有已连接的设备上并重新协商**（只 setEnabled 是不够的，
+     * 那样浏览器根本收不到音轨 → 「点了没声音」）。
+     * 关 = **真正停止采集**（摘轨 + 释放 AudioSource）。
      */
     public void setLocalMic(boolean on) {
         try {
             if (on) {
                 micMutedByUser = false;
-                setMicMuted(false);
+                List<Peer> all;
+                synchronized (peers) {
+                    all = new ArrayList<Peer>(peers.values());
+                }
+                boolean any = false;
+                for (Peer p : all) {
+                    if (p != null && p.pc != null) {
+                        addMicToPeer(p);
+                        any = true;
+                    }
+                }
+                if (!any) {
+                    // 还没有设备连上：先把轨准备好，等有设备来时按需加
+                    ensureMicTrack();
+                    setMicMuted(false);
+                    Store.get(ctx).log("p2p.mic", "麦克风已准备好（暂无设备连接）");
+                }
             } else {
                 stopMicCapture();
             }
         } catch (Throwable e) {
             Log.w(TAG, "切换本机麦克风失败", e);
+        }
+    }
+
+    /**
+     * 对讲开始前，确保「放得出来声音」。
+     *
+     * <p>实测这台设备 `dumpsys audio` 里 `STREAM_MUSIC: Muted: true`（媒体流被静音），
+     * 音量也可能是 0 —— 这时对讲通了也听不见。所以这里显式解除静音、把音量拉上来。
+     */
+    private void preparePlayout() {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            try {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_UNMUTE, 0);
+            } catch (Throwable ignored) {
+            }
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int want = Math.max(cur, (int) (max * 0.8f));
+            if (want > cur) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0);
+            }
+            Store.get(ctx).log("p2p.talk", "放音准备：STREAM_MUSIC 音量 " + cur + "→"
+                    + am.getStreamVolume(AudioManager.STREAM_MUSIC) + " / 最大 " + max);
+        } catch (Throwable e) {
+            Log.w(TAG, "准备放音失败", e);
         }
     }
 
@@ -1002,6 +1113,7 @@ public final class RtcHost {
                 peer.talkActive = true;
                 Store.get(ctx).log("p2p.talk", "对讲开始：" + peer.id);
                 setMicMuted(true);           // 对讲时手机只听不说
+                preparePlayout();            // 解除媒体流静音 + 把音量拉起来，否则「对讲了没声音」
                 try {
                     // 同时把本机播报停下：不然两个声音混在一起
                     Speaker.get(ctx).pauseForTalk();
@@ -1165,36 +1277,15 @@ public final class RtcHost {
             // 浏览器再放、麦克风再收 —— 形成**声音回环**（一开软件就啸叫）。
             boolean wantMic = payload.optBoolean("mic", false);
             try {
-                if (wantMic && !peer.micAdded && peer.pc != null) {
-                    AudioTrack mic = ensureMicTrack();
-                    RtpSender sender = mic == null ? null
-                            : peer.pc.addTrack(mic, Collections.singletonList("ccstream"));
-                    if (sender != null) {
-                        peer.micAdded = true;
-                        // 网页明确要求开麦了 → 打开采集
-                        setMicMuted(false);
-                        peer.pc.createOffer(new CreateSdpObserver() {
-                            @Override
-                            public void onCreateSuccess(SessionDescription sdp) {
-                                Peer p = peer;
-                                if (p.pc == null) {
-                                    return;
-                                }
-                                p.pc.setLocalDescription(new SimpleSdpObserver(), sdp);
-                                try {
-                                    JSONObject out = new JSONObject();
-                                    out.put("type", "offer");
-                                    out.put("to", p.id);
-                                    JSONObject s = new JSONObject();
-                                    s.put("type", "offer");
-                                    s.put("sdp", sdp.description);
-                                    out.put("sdp", s);
-                                    sendSignal(out);
-                                } catch (Exception ignored) {
-                                }
-                            }
-                        }, mediaConstraints());
-                    }
+                // 记住这次的意图（网页「麦克风开/关」状态要一致）
+                try {
+                    java.util.Map<String, Object> patch = new java.util.HashMap<String, Object>();
+                    patch.put("mic_enabled", wantMic);
+                    Cfg.get(ctx).update(patch);
+                } catch (Throwable ignored) {
+                }
+                if (wantMic) {
+                    addMicToPeer(peer);
                 }
                 // 要开麦：打开轨；不要开麦：**真正停掉采集**。
                 // 注意：AudioTrack.setEnabled(false) 只是「不发包」，底层录音硬件还在跑
