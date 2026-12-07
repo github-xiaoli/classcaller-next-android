@@ -1,8 +1,8 @@
 {
-  "version": "0.2.18",
+  "version": "0.2.19",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.18/ClassCaller-Android-v0.2.18-release.apk",
-  "size": 15758869,
-  "notes": "更新进度条（下载百分比 + 安装阶段）、下载完停住由你点击安装、安装前三道校验（包名/签名/防降级）+ 包哈希校验。",
-  "sha256": "330f4d577363c01cbe3cad79544dabcd269ee98356979e6b20b5176f69c59dcc"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.19/ClassCaller-Android-v0.2.19-release.apk",
+  "size": 0,
+  "notes": "更新进度条（下载百分比 + 安装阶段）；下载完停住、由你点击安装；安装前三道校验（包名/签名/防降级）+ 包哈希校验；无设备所有者权限时改为弹出系统安装界面让你手动点。",
+  "sha256": ""
 }

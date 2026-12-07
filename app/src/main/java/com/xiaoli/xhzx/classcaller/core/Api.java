@@ -1127,19 +1127,75 @@ public final class Api {
         log("update", "静默安装不可用（" + err + "），改为手动安装");
         out.put("silent", false);
         out.put("manual", true);
+        return manualInstall(f);
+    }
+
+    /**
+     * 没有设备所有者权限时的退路：自己开一个**需要用户确认**的安装会话。
+     *
+     * <p>关键：不调用 {@code setRequireUserAction(USER_ACTION_NOT_REQUIRED)}，
+     * 系统就会弹出安装界面让用户手动点「安装」——这正是「没权限就强制用户手动更新」。
+     *
+     * <p>不能用 {@code Uri.fromFile} + ACTION_VIEW：Android 7 起会抛
+     * FileUriExposedException，所以走 PackageInstaller。
+     */
+    private JSONObject manualInstall(java.io.File f) {
+        JSONObject out = new JSONObject();
+        java.io.FileInputStream in = null;
+        java.io.OutputStream os = null;
         try {
-            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            i.setDataAndType(android.net.Uri.fromFile(f),
-                    "application/vnd.android.package-archive");
-            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(i);
+            android.content.pm.PackageInstaller installer =
+                    ctx.getPackageManager().getPackageInstaller();
+            android.content.pm.PackageInstaller.SessionParams params =
+                    new android.content.pm.PackageInstaller.SessionParams(
+                            android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            int sessionId = installer.createSession(params);
+            android.content.pm.PackageInstaller.Session session = installer.openSession(sessionId);
+            in = new java.io.FileInputStream(f);
+            os = session.openWrite("base.apk", 0, f.length());
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+            session.fsync(os);
+            os.close();
+            os = null;
+            in.close();
+            in = null;
+            android.content.Intent res = new android.content.Intent(
+                    "com.xiaoli.xhzx.classcaller.UPDATE_RESULT");
+            res.setPackage(ctx.getPackageName());
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                flags |= android.app.PendingIntent.FLAG_MUTABLE;
+            }
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
+                    ctx, sessionId, res, flags);
+            session.commit(pi.getIntentSender());
+            log("update", "已弹出系统安装界面，等待用户手动点「安装」");
             out.put("ok", true);
-            out.put("detail", "已打开系统安装界面，请点「安装」");
+            out.put("silent", false);
+            out.put("manual", true);
+            out.put("detail", "已弹出系统安装界面，请在平板上点「安装」");
         } catch (Throwable e) {
-            out.put("ok", false);
-            out.put("error", "没有安装权限，请到「设置 → 设备保护」授予 Dhizuku 设备所有者后再试，"
-                    + "或直接用文件管理器手动安装：" + f.getAbsolutePath());
+            try {
+                out.put("ok", false);
+                out.put("error", "无法弹出安装界面（" + e.getClass().getSimpleName() + "："
+                        + e.getMessage() + "）。请到「设备保护」授予 Dhizuku 设备所有者，"
+                        + "或用文件管理器手动安装：" + f.getAbsolutePath());
+            } catch (Exception ignored) {
+            }
+            log("update", "手动安装失败：" + e);
+        } finally {
+            try {
+                if (os != null) os.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {
+            }
         }
         return out;
     }
