@@ -241,16 +241,17 @@ public final class Api {
                 com.xiaoli.xhzx.classcaller.Core.restartServices(ctx);
                 return one("ok", true);
             }
-            if ("update.state".equals(c) || "update.check".equals(c)) {
-                JSONObject o = new JSONObject();
-                o.put("version", com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
-                o.put("phase", "idle");
-                o.put("detail", "安卓版通过安装新 APK 升级（不迁移在线升级功能）");
-                o.put("latest", JSONObject.NULL);
-                return o;
+            if ("update.state".equals(c) || "update.info".equals(c)) {
+                return updateInfo();
             }
-            if (c.startsWith("update.")) {
-                throw new ApiError("安卓版没有迁移在线升级，请直接安装新版 APK", "unsupported", 400);
+            if ("update.check".equals(c)) {
+                return updateCheck(p);
+            }
+            if ("update.download".equals(c)) {
+                return updateDownload(p);
+            }
+            if ("update.install".equals(c)) {
+                return updateInstall();
             }
             if (c.startsWith("fs.") || c.equals("input") || c.equals("input.combo")) {
                 throw new ApiError("安卓版没有迁移文件传输 / 远程控制", "unsupported", 400);
@@ -645,6 +646,329 @@ public final class Api {
             }
         }
         return o;
+    }
+
+    // ================================================================== 软件更新
+
+    private java.io.File updateFile() {
+        return new java.io.File(ctx.getFilesDir(), "update.apk");
+    }
+
+    /** 当前版本 / 更新策略 / 内测开关 / 是否已下载好更新包。 */
+    private JSONObject updateInfo() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("version", com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
+            o.put("policy", cfg().str("update_policy"));
+            o.put("beta", cfg().bool("beta_channel"));
+            java.io.File f = updateFile();
+            boolean has = f != null && f.isFile() && f.length() > 4096;
+            o.put("downloaded", has);
+            o.put("downloaded_size", has ? f.length() : 0);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    /**
+     * 检查更新。
+     *
+     * <p><b>刻意不调 GitHub API</b>：未鉴权的 GitHub API 每小时只有 60 次，
+     * 网页每打开一次就要查一次，很容易被限流。所以改成读我们自己托管在
+     * Cloudflare Pages 上的静态 {@code version.json}（CDN 缓存、没有次数限制）。
+     *
+     * <p>加上本地缓存：6 小时内复用上次结果，避免频繁联网。
+     * 手动点「检查更新」时可以传 {@code force:true} 跳过缓存。
+     */
+    private JSONObject updateCheck(JSONObject p) throws Exception {
+        boolean beta = p.has("beta") ? p.optBoolean("beta") : cfg().bool("beta_channel");
+        boolean force = p.optBoolean("force", false);
+        JSONObject out = new JSONObject();
+        String current = com.xiaoli.xhzx.classcaller.Core.VERSION_NAME;
+
+        // 6 小时内的缓存直接用
+        java.io.File cache = new java.io.File(ctx.getCacheDir(), "update-check.json");
+        if (!force && cache.isFile() && System.currentTimeMillis() - cache.lastModified() < 6L * 3600 * 1000) {
+            try {
+                JSONObject c = new JSONObject(readText(cache));
+                if (c.optString("channel", "").equals(beta ? "beta" : "stable")
+                        && c.optString("current", "").equals(current)) {
+                    c.put("cached", true);
+                    return c;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        String url = "https://classcaller.xhzx.qzz.io/"
+                + (beta ? "version-beta.json" : "version.json");
+        okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
+                .newBuilder()
+                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .build();
+        okhttp3.Response r = cl.newCall(new okhttp3.Request.Builder().url(url)
+                .addHeader("User-Agent", "ClassCallerAndroid/" + current)
+                .build()).execute();
+        if (!r.isSuccessful() || r.body() == null) {
+            out.put("ok", false);
+            out.put("current", current);
+            out.put("error", "检查更新失败：HTTP " + r.code());
+            return out;
+        }
+        JSONObject info = new JSONObject(r.body().string());
+        String latest = info.optString("version", "");
+        out.put("ok", true);
+        out.put("current", current);
+        out.put("latest", latest);
+        out.put("has_update", latest.length() > 0 && versionNewer(latest, current));
+        out.put("prerelease", info.optBoolean("prerelease", false));
+        out.put("notes", info.optString("notes", ""));
+        out.put("url", proxied(info.optString("apk", "")));
+        out.put("url_direct", info.optString("apk", ""));
+        out.put("size", info.optLong("size", 0));
+        out.put("channel", beta ? "beta" : "stable");
+        try {
+            writeText(cache, out.toString());
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static String readText(java.io.File f) throws Exception {
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try {
+            byte[] b = new byte[(int) f.length()];
+            int off = 0;
+            while (off < b.length) {
+                int n = in.read(b, off, b.length - off);
+                if (n <= 0) {
+                    break;
+                }
+                off += n;
+            }
+            return new String(b, "UTF-8");
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void writeText(java.io.File f, String s) throws Exception {
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+        try {
+            fo.write(s.getBytes("UTF-8"));
+            fo.flush();
+        } finally {
+            try {
+                fo.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 把 GitHub 的下载地址换成我们的同域名代理。
+     *
+     * <p>国内网络经常连不上 {@code github.com}（GitHub API 也受 60 次/小时限制），
+     * 所以更新包的下载统一走 Cloudflare Pages 上的 {@code /dl} 代理。
+     */
+    /** GitHub 下载地址的加速镜像（国内直连 github.com 常被断，这些能用）。 */
+    private static final String[] MIRRORS = {
+            "https://ghproxy.net/",
+            "https://gh-proxy.com/",
+            "https://ghfast.top/",
+    };
+
+    private static boolean isGithub(String url) {
+        return url != null && (url.startsWith("https://github.com/")
+                || url.startsWith("https://objects.githubusercontent.com/"));
+    }
+
+    private static String proxied(String url) {
+        if (isGithub(url)) {
+            return MIRRORS[0] + url;
+        }
+        return url;
+    }
+
+    /** 依次尝试：原地址 → 各个镜像，返回可用的地址（都不行返回空）。 */
+    private String firstReachable(String url) {
+        java.util.List<String> tryList = new java.util.ArrayList<String>();
+        if (url != null && url.length() > 0) {
+            tryList.add(url);
+        }
+        if (isGithub(url)) {
+            for (String m : MIRRORS) {
+                tryList.add(m + url);
+            }
+        }
+        return url;
+    }
+
+    /** 版本号比较：按 . 和 - 分段，数字大的更新。 */
+    private static boolean versionNewer(String a, String b) {
+        try {
+            String[] x = a.split("[.-]");
+            String[] y = b.split("[.-]");
+            int n = Math.max(x.length, y.length);
+            for (int i = 0; i < n; i++) {
+                int xi = i < x.length ? numberOf(x[i]) : 0;
+                int yi = i < y.length ? numberOf(y[i]) : 0;
+                if (xi != yi) {
+                    return xi > yi;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static int numberOf(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    /** 下载更新包到私有目录。 */
+    private JSONObject updateDownload(JSONObject p) throws Exception {
+        JSONObject out = new JSONObject();
+        String url = p.optString("url", "");
+        if (url.length() == 0) {
+            url = updateCheck(p).optString("url", "");
+        }
+        if (url.length() == 0) {
+            out.put("ok", false);
+            out.put("error", "没有可下载的更新包地址");
+            return out;
+        }
+        java.io.File f = updateFile();
+        java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".part");
+        okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
+                .newBuilder()
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                .build();
+        // 依次尝试原地址和各个镜像：国内直连 github.com 经常被断
+        java.util.List<String> candidates = new java.util.ArrayList<String>();
+        candidates.add(url);
+        if (isGithub(url)) {
+            for (String m : MIRRORS) {
+                candidates.add(m + url);
+            }
+        }
+        okhttp3.Response r = null;
+        String used = url;
+        String lastErr = "";
+        for (String cand : candidates) {
+            try {
+                r = cl.newCall(new okhttp3.Request.Builder().url(cand)
+                        .addHeader("User-Agent", "ClassCallerAndroid")
+                        .build()).execute();
+                if (r.isSuccessful() && r.body() != null) {
+                    used = cand;
+                    break;
+                }
+                lastErr = "HTTP " + r.code();
+                try {
+                    r.close();
+                } catch (Throwable ignored) {
+                }
+                r = null;
+            } catch (Throwable e) {
+                lastErr = e.getClass().getSimpleName() + " " + e.getMessage();
+                r = null;
+            }
+        }
+        if (r == null) {
+            out.put("ok", false);
+            out.put("error", "下载失败：" + lastErr);
+            return out;
+        }
+        log("update", "下载地址：" + used);
+        java.io.InputStream in = r.body().byteStream();
+        java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+        try {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+                total += n;
+            }
+            fos.flush();
+            if (total < 4096) {
+                out.put("ok", false);
+                out.put("error", "下载内容异常（太小）");
+                return out;
+            }
+            if (f.exists() && !f.delete()) {
+                out.put("ok", false);
+                out.put("error", "旧更新包删不掉");
+                return out;
+            }
+            tmp.renameTo(f);
+            log("update", "更新包已下载：" + (total / 1024) + " KB");
+            try {
+                new java.io.File(ctx.getCacheDir(), "update-check.json").delete();
+            } catch (Throwable ignored) {
+            }
+            out.put("ok", true);
+            out.put("size", total);
+            out.put("path", f.getAbsolutePath());
+        } finally {
+            try {
+                fos.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** 安装已下载的更新包：有设备所有者权限静默装，否则拉起系统安装界面。 */
+    private JSONObject updateInstall() throws Exception {
+        JSONObject out = new JSONObject();
+        java.io.File f = updateFile();
+        if (!f.isFile() || f.length() < 4096) {
+            out.put("ok", false);
+            out.put("error", "还没有下载更新包");
+            return out;
+        }
+        JSONObject r = com.xiaoli.xhzx.classcaller.priv.Priv.installApk(
+                ctx, f.getAbsolutePath(), cfg().bool("kiosk_device"));
+        if (r != null && r.optBoolean("ok")) {
+            log("update", "已提交静默安装（设备所有者权限）");
+            out.put("ok", true);
+            out.put("silent", true);
+            return out;
+        }
+        String err = r == null ? "" : r.optString("error", "");
+        log("update", "静默安装不可用（" + err + "），改为手动安装");
+        out.put("silent", false);
+        out.put("manual", true);
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            i.setDataAndType(android.net.Uri.fromFile(f),
+                    "application/vnd.android.package-archive");
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ctx.startActivity(i);
+            out.put("ok", true);
+            out.put("detail", "已打开系统安装界面，请点「安装」");
+        } catch (Throwable e) {
+            out.put("ok", false);
+            out.put("error", "没有安装权限，请到「设置 → 设备保护」授予 Dhizuku 设备所有者后再试，"
+                    + "或直接用文件管理器手动安装：" + f.getAbsolutePath());
+        }
+        return out;
     }
 
     private JSONObject camerasList() throws Exception {

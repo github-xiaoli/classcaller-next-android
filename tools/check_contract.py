@@ -32,8 +32,11 @@ API_JAVA = os.path.join(ROOT, "app", "src", "main", "java", "com", "xiaoli", "xh
                         "classcaller", "core", "Api.java")
 
 # 按需求明确不迁移的功能：页面里还留着入口（侧边栏已隐藏），但安卓端会回「未迁移」
-NOT_MIGRATED = {"input", "input.combo"}
-NOT_MIGRATED_PREFIX = ("fs.", "update.")
+NOT_MIGRATED = {"input", "input.combo",
+                # 上游「在线升级」里这三条是 Windows 版的做法，安卓版用 update.check/
+                # download/install 自实现了，这三个入口页面已隐藏，留着不算漏实现
+                "update.channel", "update.rollback", "update.start"}
+NOT_MIGRATED_PREFIX = ("fs.",)
 
 CALL_RE = re.compile(r"""api\(\s*["']([A-Za-z][A-Za-z0-9._]*)["']""")
 

@@ -1,5 +1,41 @@
 # 更新记录
 
+## v0.2.17（软件更新功能）
+
+**更新策略（手机端 + 网页端都能设）**
+- 不提示 / 有更新时在网页端提示 / 自动下载并安装。
+- 「自动」会在每次启动时后台检查，发现新版本就下载并静默安装。
+
+**内测通道**
+- 手机端「个性化 → 软件更新」有内测开关；网页端也有。
+- 打开后出现「检查最新内测版」，读的是 `version-beta.json`（含预发布版）。
+
+**网页上传更新包**
+- 网页可以把本地 APK 传上来（`POST /api/update/upload`），传完直接安装。
+
+**静默安装靠设备所有者权限**
+- 在 Dhizuku 的设备所有者进程里用 `PackageInstaller` + `USER_ACTION_NOT_REQUIRED`，
+  不弹系统安装界面。实测：`update.install -> {"ok":true,"silent":true}`，
+  安装后 `lastUpdateTime` 立即更新、App 自动重启。
+- **没有设备所有者权限**时自动降级：拉起系统安装界面让用户手动点，
+  并明确提示去「设备保护」里授权 Dhizuku。
+
+**「禁装应用」策略下依然能更新**
+- 安装前临时 `clearUserRestriction(DISALLOW_INSTALL_APPS /
+  DISALLOW_INSTALL_UNKNOWN_SOURCES)`，装完 25 秒后自动恢复。
+
+**刻意不调用 GitHub API**
+- 未鉴权的 GitHub API 每小时只有 60 次，网页每打开一次就要查一次，很容易被限流。
+- 改成读我们自己托管的静态 `version.json` / `version-beta.json`（Cloudflare CDN，
+  无次数限制）；这两个文件在**发布时**生成，设备端还有 6 小时本地缓存。
+- 手动点「检查更新」会 `force:true` 跳过缓存。
+
+**GitHub 下载被墙的处理**
+- 平板直连 `github.com` 会超时（`api.github.com` 反而通）。
+- 下载改成镜像链：原地址 → ghproxy.net → gh-proxy.com → ghfast.top，逐个回退。
+
+**新增诊断命令**：`diag.edge`（测本机到微软 TTS 的连通性）。
+
 ## v0.2.16（语音音质真正恢复：微软晓晓）
 
 **v0.2.15 的 v2 鉴权是对的，但还有一处致命细节**

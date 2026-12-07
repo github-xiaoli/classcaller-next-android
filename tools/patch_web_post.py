@@ -334,6 +334,162 @@ def fix_monitor_listen_audio(out: str) -> None:
     print("  + monitor.js: 修「听教室声音」（异步挂载音轨）")
 
 
+
+def add_update_card(out: str) -> None:
+    """在「个性化」页加「软件更新」卡片 + 网页端更新提示条。"""
+    p = os.path.join(out, "partials", "settings.html")
+    if not os.path.isfile(p):
+        p = os.path.join(out, "settings.html")
+    if not os.path.isfile(p):
+        return
+    t = read(p)
+    if "btn-update-check" in t:
+        return
+    card = """    <h2>软件更新</h2>
+    <p class="hint" id="update-state">当前版本：—</p>
+    <div class="form-grid">
+      <label>更新策略
+        <select id="set-update-policy">
+          <option value="none">不提示</option>
+          <option value="notify">有更新时在网页端提示（推荐）</option>
+          <option value="auto">自动下载并安装（需设备所有者权限）</option>
+        </select>
+      </label>
+      <label class="checkbox"><input id="set-beta-channel" type="checkbox" /> 内测开关（允许安装内测版）</label>
+    </div>
+    <div class="form-grid">
+      <button id="btn-update-check" class="btn">检查更新</button>
+      <button id="btn-update-beta" class="btn hidden">检查最新内测版</button>
+      <button id="btn-update-install" class="btn hidden">安装已下载的更新包</button>
+    </div>
+    <div class="form-grid">
+      <label>用本地 APK 更新
+        <input id="update-apk" type="file" accept=".apk" class="inline" />
+      </label>
+      <button id="btn-update-upload" class="btn">上传并安装</button>
+    </div>
+    <p class="hint">没有设备所有者权限时会自动打开系统安装界面，需要你手动点「安装」。</p>
+"""
+    anchor = '    <div class="modal-foot" style="padding-left:0"><button id="btn-save-personal"'
+    if anchor in t:
+        t = t.replace(anchor, card + anchor, 1)
+        write(p, t)
+        print("  + settings.html: 加「软件更新」卡片")
+
+    js = os.path.join(out, "static", "app.js")
+    if not os.path.isfile(js):
+        return
+    a = read(js)
+    if "btn-update-check" in a:
+        return
+    block = """
+/* ---- 软件更新 ---- */
+(() => {
+  const api = (cmd, p) => CC.api(cmd, p || {});
+  const state = (m) => { const el = document.getElementById("update-state"); if (el) el.textContent = m; };
+  let pendingUrl = "";
+
+  async function loadInfo() {
+    try {
+      const r = await api("update.info");
+      state("当前版本：" + (r.version || "?")
+        + (r.beta ? " · 内测通道已开启" : "")
+        + (r.downloaded ? " · 已下载好更新包" : ""));
+      const sel = document.getElementById("set-update-policy");
+      if (sel && r.policy) sel.value = r.policy;
+      const beta = document.getElementById("set-beta-channel");
+      if (beta) beta.checked = !!r.beta;
+      const bb = document.getElementById("btn-update-beta");
+      if (bb) bb.classList.toggle("hidden", !r.beta);
+      const bi = document.getElementById("btn-update-install");
+      if (bi) bi.classList.toggle("hidden", !r.downloaded);
+    } catch (e) { /* 忽略 */ }
+  }
+
+  async function doCheck(beta) {
+    state(beta ? "正在检查最新内测版…" : "正在检查更新…");
+    try {
+      const r = await api("update.check", { beta: !!beta, force: true });
+      if (!r.ok) { state("检查失败：" + (r.error || "")); return; }
+      if (!r.has_update) { state("已是最新版本（" + r.current + "）"); return; }
+      state("发现新版本 " + r.latest + "，正在下载…");
+      const d = await api("update.download", { url: r.url });
+      if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
+      state("已下载 " + Math.round((d.size || 0) / 1024) + " KB，点「安装」");
+      const bi = document.getElementById("btn-update-install");
+      if (bi) bi.classList.remove("hidden");
+      pendingUrl = r.url;
+    } catch (e) { state("检查失败：" + e.message); }
+  }
+
+  async function doInstall() {
+    state("正在安装…");
+    try {
+      const r = await api("update.install");
+      if (r.ok && r.silent) state("已提交静默安装，设备会自动重启");
+      else if (r.ok && r.manual) state(r.detail || "已打开系统安装界面，请手动点安装");
+      else state("安装失败：" + (r.error || ""));
+    } catch (e) { state("安装失败：" + e.message); }
+  }
+
+  async function uploadApk() {
+    const inp = document.getElementById("update-apk");
+    if (!inp || !inp.files || !inp.files.length) { state("请先选择 APK 文件"); return; }
+    state("正在上传…");
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    try {
+      const r = await fetch("/api/update/upload", { method: "POST", body: fd, credentials: "include" });
+      const j = await r.json();
+      if (!j.ok) { state("上传失败：" + (j.error || "")); return; }
+      state("上传完成（" + Math.round((j.size || 0) / 1024) + " KB），正在安装…");
+      await doInstall();
+    } catch (e) { state("上传失败：" + e.message); }
+  }
+
+  document.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (!t || !t.id) return;
+    if (t.id === "btn-update-check") doCheck(false);
+    else if (t.id === "btn-update-beta") doCheck(true);
+    else if (t.id === "btn-update-install") doInstall();
+    else if (t.id === "btn-update-upload") uploadApk();
+  });
+
+  // 网页端提示：策略不是「不提示」时，进页面就检查一次，有更新就挂个提示条
+  document.addEventListener("DOMContentLoaded", async () => {
+    loadInfo();
+    try {
+      const info = await api("update.info");
+      if (info.policy === "none") return;
+      const r = await api("update.check", { beta: !!info.beta });
+      if (!r.has_update) return;
+      const bar = document.createElement("div");
+      bar.id = "cc-update-bar";
+      bar.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:9999;background:#1f6feb;"
+        + "color:#fff;padding:10px 16px;font-size:13px;display:flex;gap:12px;align-items:center;"
+        + "justify-content:center;box-shadow:0 -2px 8px rgba(0,0,0,.2)";
+      bar.innerHTML = '<span>发现新版本 ' + (r.latest || "") + '（当前 ' + (r.current || "")
+        + '）</span><button class="btn primary" style="padding:4px 12px">立即更新</button>'
+        + '<button class="btn" style="padding:4px 12px">忽略</button>';
+      const btns = bar.querySelectorAll("button");
+      btns[0].onclick = async () => {
+        bar.remove();
+        state("正在下载新版本…");
+        const d = await api("update.download", { url: r.url });
+        if (d.ok) doInstall();
+        else state("下载失败：" + (d.error || ""));
+      };
+      btns[1].onclick = () => bar.remove();
+      document.body.appendChild(bar);
+    } catch (e) { /* 忽略 */ }
+  });
+})();
+"""
+    write(js, a + block)
+    print("  + app.js: 加软件更新逻辑与提示条")
+
+
 def apply_all(out: str) -> None:
     add_org_field(out)
     hide_pages(out)
@@ -343,6 +499,7 @@ def apply_all(out: str) -> None:
     fix_cc_autoreconnect(out)
     add_restart_card(out)
     fix_monitor_listen_audio(out)
+    add_update_card(out)
     print("post-patch:", os.path.basename(out), "（组织名称 / 删除内网服务页）")
 
 

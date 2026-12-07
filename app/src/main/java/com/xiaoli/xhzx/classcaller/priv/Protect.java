@@ -182,6 +182,138 @@ public final class Protect {
      * @return 结果 JSON（含每一项的成功/失败原因）
      */
     /**
+     * 静默安装 APK（在 Dhizuku 的设备所有者进程里执行）。
+     *
+     * <p>关键点：
+     * <ul>
+     *   <li>设备所有者创建的安装会话可以 {@code USER_ACTION_NOT_REQUIRED}，
+     *       也就是**不弹系统安装界面**直接装；</li>
+     *   <li>如果开了「禁装应用」（DISALLOW_INSTALL_APPS），这里会**临时解除**，
+     *       装完再按 {@code restoreBlock} 恢复 —— 这样策略生效时也能更新自己；</li>
+     *   <li>设备所有者身份不够（只是普通应用）时会返回 need_manual，
+     *       由调用方引导用户去系统里手动点安装。</li>
+     * </ul>
+     */
+    public static String installApk(Context ctx, android.os.ParcelFileDescriptor pfd, boolean restoreBlock) {
+        JSONObject out = new JSONObject();
+        try {
+            if (pfd == null) {
+                out.put("ok", false);
+                out.put("error", "没有拿到更新包");
+                return out.toString();
+            }
+            long fileSize;
+            try {
+                fileSize = pfd.getStatSize();
+            } catch (Throwable e) {
+                fileSize = -1;
+            }
+            if (fileSize >= 0 && fileSize < 4096) {
+                out.put("ok", false);
+                out.put("error", "更新包太小，可能下载不完整");
+                return out.toString();
+            }
+            final DevicePolicyManager dpm = dpm(ctx);
+            final ComponentName admin = dpm == null ? null : findAdmin(dpm);
+            if (dpm == null || admin == null) {
+                out.put("ok", false);
+                out.put("error", "need_manual");
+                out.put("detail", "没有设备所有者权限，无法静默安装，请到系统里手动安装");
+                return out.toString();
+            }
+            // 临时解除「禁装应用 / 来源未知」，否则会话提交会被拦
+            boolean cleared = false;
+            try {
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS);
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
+                cleared = true;
+            } catch (Throwable ignored) {
+            }
+
+            android.content.pm.PackageInstaller installer =
+                    ctx.getPackageManager().getPackageInstaller();
+            android.content.pm.PackageInstaller.SessionParams params =
+                    new android.content.pm.PackageInstaller.SessionParams(
+                            android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            try {
+                // 设备所有者专属：不要求用户操作
+                params.setRequireUserAction(
+                        android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            } catch (Throwable ignored) {
+            }
+            int sessionId = installer.createSession(params);
+            android.content.pm.PackageInstaller.Session session = installer.openSession(sessionId);
+            java.io.FileInputStream in = null;
+            java.io.OutputStream os = null;
+            try {
+                in = new java.io.FileInputStream(pfd.getFileDescriptor());
+                os = session.openWrite("base.apk", 0, Math.max(0, fileSize));
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                    total += n;
+                }
+                session.fsync(os);
+            } finally {
+                try {
+                    if (os != null) {
+                        os.close();
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    if (in != null) {
+                        in.close();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            // 提交：结果回调发给我们 App 里的接收器（显式包名）
+            android.content.Intent res = new android.content.Intent(
+                    "com.xiaoli.xhzx.classcaller.UPDATE_RESULT");
+            res.setPackage("com.xiaoli.xhzx.classcaller");
+            // Android 12(API31)+ 要求 commit() 的状态回调必须是 **mutable** 的
+            // PendingIntent，否则抛 IllegalArgumentException。
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 31) {
+                flags |= android.app.PendingIntent.FLAG_MUTABLE;
+            }
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(ctx, sessionId, res, flags);
+            session.commit(pi.getIntentSender());
+
+            // 过一会儿把「禁装应用」恢复回去（装完才恢复，否则会被拦）
+            if (restoreBlock && cleared) {
+                try {
+                    final DevicePolicyManager d2 = dpm;
+                    final ComponentName a2 = admin;
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        d2.addUserRestriction(a2, UserManager.DISALLOW_INSTALL_APPS);
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }, 25000);
+                } catch (Throwable ignored) {
+                }
+            }
+            out.put("ok", true);
+            out.put("done", "已提交安装");
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", e.getClass().getSimpleName() + "：" + e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    /**
      * 清掉「禁装 / 禁卸 / 禁应用管理」三条限制（保住可维护性）。
      *
      * <p>这三条会把设备主人自己也锁在外面：生效后连 {@code adb install} 都会被系统拒绝，

@@ -24,6 +24,8 @@ public class CcUserService extends android.os.Binder {
     static final int TX_STATE = 100;
     static final int TX_APPLY = 101;
     static final int TX_CLEAR = 102;
+    /** 静默安装 APK（参数：apk 路径 + 是否需要恢复「禁装应用」限制）。 */
+    static final int TX_INSTALL = 103;
 
     private final Context context;
 
@@ -44,7 +46,7 @@ public class CcUserService extends android.os.Binder {
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
             throws RemoteException {
         try {
-            if (code == TX_STATE || code == TX_APPLY || code == TX_CLEAR) {
+            if (code == TX_STATE || code == TX_APPLY || code == TX_CLEAR || code == TX_INSTALL) {
                 if (data != null) {
                     data.enforceInterface(DESCRIPTOR);
                 }
@@ -59,6 +61,24 @@ public class CcUserService extends android.os.Binder {
             if (code == TX_APPLY) {
                 String options = data == null ? "{}" : data.readString();
                 String result = Protect.apply(context, options);
+                if (reply != null) {
+                    reply.writeNoException();
+                    reply.writeString(result);
+                }
+                return true;
+            }
+            if (code == TX_INSTALL) {
+                // 传文件描述符而不是路径：跨进程读不到对方的私有目录
+                android.os.ParcelFileDescriptor pfd = data == null ? null
+                        : data.readFileDescriptor();
+                boolean restore = data != null && data.readInt() != 0;
+                String result = Protect.installApk(context, pfd, restore);
+                try {
+                    if (pfd != null) {
+                        pfd.close();
+                    }
+                } catch (Throwable ignored) {
+                }
                 if (reply != null) {
                     reply.writeNoException();
                     reply.writeString(result);
@@ -104,6 +124,33 @@ public class CcUserService extends android.os.Binder {
 
         String clear() {
             return call(TX_CLEAR, null);
+        }
+
+        String installApk(java.io.File apk, boolean restoreInstallBlock) {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            android.os.ParcelFileDescriptor pfd = null;
+            try {
+                data.writeInterfaceToken(DESCRIPTOR);
+                pfd = android.os.ParcelFileDescriptor.open(apk,
+                        android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                data.writeFileDescriptor(pfd.getFileDescriptor());
+                data.writeInt(restoreInstallBlock ? 1 : 0);
+                binder.transact(TX_INSTALL, data, reply, 0);
+                reply.readException();
+                return reply.readString();
+            } catch (Throwable e) {
+                return "{\"ok\":false,\"error\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
+            } finally {
+                data.recycle();
+                reply.recycle();
+                try {
+                    if (pfd != null) {
+                        pfd.close();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
         }
 
         private String call(int code, String arg) {

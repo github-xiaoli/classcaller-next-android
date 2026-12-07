@@ -629,5 +629,96 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="24dp" />
-    </LinearLayout>
+    
+        <!-- ================= 软件更新 ================= -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView style="@style/H2" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="软件更新" />
+
+            <TextView
+                android:id="@+id/update_state"
+                style="@style/Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="当前版本：—" />
+
+            <TextView style="@style/FieldLabel" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="更新策略" />
+
+            <RadioGroup
+                android:id="@+id/update_policy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/update_policy_none"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="不提示（只在手动点检查时才看）"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/update_policy_notify"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="有更新时在网页端提示（推荐）"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/update_policy_auto"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="自动下载并安装（需要设备所有者权限）"
+                    android:textSize="13sp" />
+            </RadioGroup>
+
+            <CheckBox
+                android:id="@+id/update_beta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="内测开关（打开后可检查并安装最新内测版）"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_update_check"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:text="检查更新" />
+
+                <Button
+                    android:id="@+id/btn_update_beta"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:text="检查最新内测版"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_update_install"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:text="安装已下载的更新包"
+                android:visibility="gone" />
+        </LinearLayout>
+</LinearLayout>
 </ScrollView>
