@@ -1,8 +1,8 @@
 {
-  "version": "0.2.22",
+  "version": "0.2.23",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.22/ClassCaller-Android-v0.2.22-release.apk",
-  "size": 15762227,
-  "notes": "信令心跳容忍 55s→150s，避免设备频繁重连导致多浏览器连接反复掉线。",
-  "sha256": "67435d7136ea8ea1a9257e6977bc9714c3bbe06d7e822400ce8d15b8061825bf"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.23/ClassCaller-Android-v0.2.23-release.apk",
+  "size": 0,
+  "notes": "更新页显示「可静默安装 / 无设备所有者权限」；便于确认设备所有者状态。",
+  "sha256": ""
 }

@@ -256,6 +256,19 @@ public class SettingsTab {
                         }
                     }
                 });
+        // 刷新一次设备所有者状态（决定能否静默安装）
+        fireUpdate("update.info", new JSONObject(), new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject d) {
+                if (d == null) {
+                    return;
+                }
+                boolean doReady = d.optBoolean("device_owner", false);
+                updateState.setText("当前版本：" + d.optString("version", "?")
+                        + " · " + (doReady ? "可静默安装" : "无设备所有者权限，更新时需手动点安装"));
+            }
+        });
+
         wireUpdate(a);
 
         ((Button) root.findViewById(R.id.btn_test_tts)).setOnClickListener(
