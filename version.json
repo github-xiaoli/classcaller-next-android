@@ -2,7 +2,7 @@
   "version": "0.2.20",
   "prerelease": false,
   "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.20/ClassCaller-Android-v0.2.20-release.apk",
-  "size": 0,
+  "size": 15759880,
   "notes": "仅版本号变更，用于测试更新流程（进度条 / 下载完由你点击安装 / 安装前校验）。",
-  "sha256": ""
+  "sha256": "01f66fb121661358646c584ed7590c53428be4ed660e2f725a93dc3056cb4cc9"
 }
