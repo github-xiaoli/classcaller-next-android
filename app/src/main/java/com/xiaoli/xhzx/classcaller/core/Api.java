@@ -153,6 +153,9 @@ public final class Api {
             if ("media.state".equals(c)) {
                 return mediaState();
             }
+            if ("diag.edge".equals(c)) {
+                return diagEdge();
+            }
             if ("system.reboot".equals(c)) {
                 // 重启整台设备（要设备所有者权限）
                 return com.xiaoli.xhzx.classcaller.priv.Priv.reboot(ctx);
@@ -606,6 +609,44 @@ public final class Api {
     }
 
     // ================================================================ 摄像头
+
+    /**
+     * 诊断：从本机直接访问微软 edge-tts 的 HTTPS 接口。
+     *
+     * <p>用来区分「网络/TLS 到不了微软」和「WebSocket 协议细节不对」：
+     * 这里走的是普通 HTTPS GET（voices/list），同样的鉴权参数。
+     */
+    private JSONObject diagEdge() {
+        JSONObject o = new JSONObject();
+        try {
+            String url = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list"
+                    + "?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+                    + "&Sec-MS-GEC=" + com.xiaoli.xhzx.classcaller.core.EdgeTts.secMsGec()
+                    + "&Sec-MS-GEC-Version=2-143.0.3650.75";
+            okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx).newBuilder()
+                    .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .build();
+            okhttp3.Request req = new okhttp3.Request.Builder().url(url)
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")
+                    .build();
+            okhttp3.Response r = cl.newCall(req).execute();
+            String body = r.body() == null ? "" : r.body().string();
+            o.put("ok", r.isSuccessful());
+            o.put("code", r.code());
+            o.put("bytes", body.length());
+            o.put("head", body.length() > 120 ? body.substring(0, 120) : body);
+        } catch (Throwable e) {
+            try {
+                o.put("ok", false);
+                o.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return o;
+    }
+
     private JSONObject camerasList() throws Exception {
         JSONObject o = new JSONObject();
         o.put("cameras", Cameras.list());
