@@ -248,7 +248,7 @@ public final class Api {
                 return updateCheck(p);
             }
             if ("update.download".equals(c)) {
-                return updateDownload(p);
+                return updateDownloadAsync(p);
             }
             if ("update.progress".equals(c)) {
                 return updateProgress();
@@ -660,6 +660,7 @@ public final class Api {
 
     /** 上一次 update.check 读到的包指纹（网页端下载时只传 url，用它兜底校验）。 */
     static volatile String lastKnownSha = "";
+    static volatile long lastKnownSize = 0L;
 
     private static String sha256Of(java.io.File f) {
         try {
@@ -870,6 +871,7 @@ public final class Api {
         out.put("size", info.optLong("size", 0));
         out.put("sha256", info.optString("sha256", ""));
         lastKnownSha = info.optString("sha256", "");
+        lastKnownSize = info.optLong("size", 0);
         out.put("channel", beta ? "beta" : "stable");
         try {
             writeText(cache, out.toString());
@@ -977,6 +979,49 @@ public final class Api {
         }
     }
 
+    /**
+     * 异步下载：立刻返回，真正的下载在后台线程跑。
+     *
+     * <p>必须异步——否则一次下载会把这个 RPC 线程占住好几分钟，
+     * 界面轮询的 {@code update.progress} 排在后面发不回来，进度条就一直是 0。
+     */
+    private JSONObject updateDownloadAsync(final JSONObject p) {
+        JSONObject o = new JSONObject();
+        try {
+            if ("downloading".equals(dlState)) {
+                o.put("ok", true);
+                o.put("async", true);
+                o.put("already", true);
+                return o;
+            }
+            dlState = "downloading";
+            dlDone = 0L;
+            dlTotal = 0L;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        updateDownload(p);
+                    } catch (Throwable e) {
+                        dlState = "error";
+                        Log.w(TAG, "下载失败", e);
+                        log("update", "下载异常：" + e.getClass().getSimpleName()
+                                + " " + e.getMessage());
+                    }
+                }
+            }, "update-download").start();
+            o.put("ok", true);
+            o.put("async", true);
+        } catch (Throwable e) {
+            try {
+                o.put("ok", false);
+                o.put("error", String.valueOf(e.getMessage()));
+            } catch (Exception ignored) {
+            }
+        }
+        return o;
+    }
+
     /** 下载更新包到私有目录。 */
     private JSONObject updateDownload(JSONObject p) throws Exception {
         JSONObject out = new JSONObject();
@@ -991,10 +1036,28 @@ public final class Api {
         }
         java.io.File f = updateFile();
         java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".part");
+
+        // 已经下好了就直接返回，别重复下一遍（镜像很慢，重复下最容易看起来像卡死）
+        long expect = p.optLong("size", 0);
+        if (expect <= 0) {
+            expect = lastKnownSize;
+        }
+        if (f.isFile() && f.length() > 4096 && (expect <= 0 || f.length() == expect)) {
+            dlState = "done";
+            dlDone = f.length();
+            dlTotal = f.length();
+            out.put("ok", true);
+            out.put("size", f.length());
+            out.put("path", f.getAbsolutePath());
+            out.put("cached", true);
+            return out;
+        }
+
         okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
                 .newBuilder()
                 .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                // 20 秒没数据就当镜像挂了，换下一个；否则会像卡死一样等 60 秒
+                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                 .build();
         // 依次尝试原地址和各个镜像：国内直连 github.com 经常被断
         java.util.List<String> candidates = new java.util.ArrayList<String>();
@@ -1093,6 +1156,10 @@ public final class Api {
             try {
                 in.close();
             } catch (Throwable ignored) {
+            }
+            // 走到这里还没标记完成，说明中途失败了：别让界面一直转圈
+            if (!"done".equals(dlState)) {
+                dlState = "error";
             }
         }
         return out;
