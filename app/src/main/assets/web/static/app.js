@@ -310,12 +310,13 @@ document.addEventListener("click", async (ev) => {
 
 
 
-/* ---- 软件更新（cc-update-v2） ---- */
+
+/* ---- 软件更新（cc-update-v3） ---- */
 (() => {
   const api = (cmd, p) => CC.api(cmd, p || {});
   const state = (m) => { const el = document.getElementById("update-state"); if (el) el.textContent = m; };
   const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? "" : "none"; };
-  let pendingUrl = "";
+  const mb = (n) => (n / 1048576).toFixed(1);
 
   async function loadInfo() {
     try {
@@ -332,41 +333,56 @@ document.addEventListener("click", async (ev) => {
     } catch (e) { /* 忽略 */ }
   }
 
-  /** 轮询下载/安装进度，返回停止函数。 */
-  function pollProgress() {
+  // ---- 策略 / 内测开关：改了立刻保存（之前漏了，所以"更新策略不对"）----
+  document.addEventListener("change", async (ev) => {
+    const t = ev.target;
+    if (!t || !t.id) return;
+    if (t.id === "set-update-policy") {
+      try {
+        await api("settings.set", { update_policy: t.value });
+        state("更新策略已保存：" + t.options[t.selectedIndex].text);
+      } catch (e) { state("保存失败：" + e.message); }
+    } else if (t.id === "set-beta-channel") {
+      try {
+        await api("settings.set", { beta_channel: t.checked });
+        show("btn-update-beta", t.checked);
+        state(t.checked ? "内测通道已开启" : "内测通道已关闭");
+      } catch (e) { state("保存失败：" + e.message); }
+    }
+  });
+
+  /** 轮询下载进度，直到 done/error 或超时。 */
+  function waitDownload(timeoutMs) {
     const wrap = document.getElementById("update-bar-wrap");
     const bar = document.getElementById("update-bar");
-    let alive = true;
+    const deadline = Date.now() + (timeoutMs || 900000);
     if (wrap) wrap.style.display = "block";
     if (bar) bar.style.width = "0%";
-    (async () => {
-      while (alive) {
+    return new Promise((resolve) => {
+      let warned = false;
+      const tick = async () => {
+        let p = null;
         try {
-          const p = await api("update.progress");
+          p = await api("update.progress");
+        } catch (e) {
+          if (!warned) { warned = true; state("正在下载…（此设备版本不显示百分比）"); }
+        }
+        if (p) {
+          if (p.state === "done") { if (bar) bar.style.width = "100%"; resolve(true); return; }
+          if (p.state === "error") { resolve(false); return; }
           if (p.state === "downloading") {
             if (bar) bar.style.width = (p.percent || 0) + "%";
-            state("正在下载 " + (p.percent || 0) + "%（"
-              + (p.done / 1048576).toFixed(1)
-              + (p.total ? " / " + (p.total / 1048576).toFixed(1) : "") + " MB）");
-          } else if (p.state === "installing" || p.state === "install_submitted") {
-            if (bar) bar.style.width = "100%";
-            state("正在安装…完成后设备会自动重启");
-          }
-        } catch (e) {
-          // 老版本设备没有 update.progress：退化成一句"正在下载…"，别让人以为卡死
-          if (!window.__ccProgWarned) {
-            window.__ccProgWarned = true;
-            state("正在下载…（这个版本的设备不显示百分比，装上新版后就有进度条了）");
+            state("正在下载 " + (p.percent || 0) + "%（" + mb(p.done || 0)
+              + (p.total ? " / " + mb(p.total) : "") + " MB）");
           }
         }
-        await new Promise((r2) => setTimeout(r2, 400));
-      }
-      if (wrap) wrap.style.display = "none";
-    })();
-    return () => { alive = false; };
+        if (Date.now() > deadline) { resolve(false); return; }
+        setTimeout(tick, 500);
+      };
+      tick();
+    });
   }
 
-  /** 检查更新：只负责查到并下载完，装不装由用户点。 */
   async function doCheck(beta) {
     state(beta ? "正在检查最新内测版…" : "正在检查更新…");
     try {
@@ -374,41 +390,59 @@ document.addEventListener("click", async (ev) => {
       if (!r.ok) { state("检查失败：" + (r.error || "")); return; }
       if (!r.has_update) { state("已是最新版本（" + r.current + "）"); return; }
       state("发现新版本 " + r.latest + "，正在下载…");
-      const stop = pollProgress();
-      const d = await api("update.download", { url: r.url, sha256: r.sha256 || "" });
-      stop();
-      if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
-      state("已下载 " + Math.round((d.size || 0) / 1024) + " KB，点「安装已下载的更新包」才会安装");
+      await api("update.download", { url: r.url, sha256: r.sha256 || "", size: r.size || 0 });
+      const ok = await waitDownload();
+      const wrap = document.getElementById("update-bar-wrap");
+      if (wrap) wrap.style.display = "none";
+      if (!ok) { state("下载失败（镜像可能中断，点「检查更新」会重试）"); return; }
+      state("已下载完成，点「安装已下载的更新包」才会安装");
       show("btn-update-install", true);
-      pendingUrl = r.url;
     } catch (e) { state("检查失败：" + e.message); }
   }
 
   async function doInstall() {
     state("正在安装…");
-    const stop = pollProgress();
     try {
       const r = await api("update.install");
       if (r.ok && r.silent) state("已提交静默安装，设备会自动重启");
-      else if (r.ok && r.manual) state(r.detail || "已打开系统安装界面，请手动点安装");
+      else if (r.ok && r.manual) state(r.detail || "已弹出系统安装界面，请手动点安装");
       else state("安装失败：" + (r.error || ""));
     } catch (e) { state("安装失败：" + e.message); }
-    stop();
   }
 
-  async function uploadApk() {
+  /** 上传本地 APK：用 XHR 才能拿到上传进度。 */
+  function uploadApk() {
     const inp = document.getElementById("update-apk");
     if (!inp || !inp.files || !inp.files.length) { state("请先选择 APK 文件"); return; }
-    state("正在上传…");
+    const file = inp.files[0];
+    const wrap = document.getElementById("update-bar-wrap");
+    const bar = document.getElementById("update-bar");
+    if (wrap) wrap.style.display = "block";
+    if (bar) bar.style.width = "0%";
     const fd = new FormData();
-    fd.append("file", inp.files[0]);
-    try {
-      const r = await fetch("/api/update/upload", { method: "POST", body: fd, credentials: "include" });
-      const j = await r.json();
-      if (!j.ok) { state("上传失败：" + (j.error || "")); return; }
-      state("上传完成（" + Math.round((j.size || 0) / 1024) + " KB），点「安装」才会安装");
+    fd.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/update/upload", true);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.round(e.loaded * 100 / e.total);
+      if (bar) bar.style.width = pct + "%";
+      state("正在上传 " + pct + "%（" + mb(e.loaded) + " / " + mb(e.total) + " MB）");
+    };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) { /* 忽略 */ }
+      if (xhr.status !== 200 || !j.ok) {
+        if (wrap) wrap.style.display = "none";
+        state("上传失败：" + (j.error || ("HTTP " + xhr.status)));
+        return;
+      }
+      state("上传完成（" + mb(j.size || 0) + " MB），点「安装已下载的更新包」才会安装");
       show("btn-update-install", true);
-    } catch (e) { state("上传失败：" + e.message); }
+    };
+    xhr.onerror = () => { if (wrap) wrap.style.display = "none"; state("上传失败：网络中断"); };
+    xhr.send(fd);
   }
 
   document.addEventListener("click", (ev) => {
@@ -420,7 +454,7 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "btn-update-upload") uploadApk();
   });
 
-  // 网页端提示：策略不是「不提示」时进页面查一次，有更新就挂提示条
+  // 网页端提示条：策略不是「不提示」时进页面查一次
   document.addEventListener("DOMContentLoaded", async () => {
     loadInfo();
     try {
@@ -440,10 +474,11 @@ document.addEventListener("click", async (ev) => {
       btns[0].onclick = async () => {
         bar.remove();
         state("正在下载新版本…");
-        const stop = pollProgress();
-        const d = await api("update.download", { url: r.url, sha256: r.sha256 || "" });
-        stop();
-        if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
+        await api("update.download", { url: r.url, sha256: r.sha256 || "", size: r.size || 0 });
+        const ok = await waitDownload();
+        const wrap = document.getElementById("update-bar-wrap");
+        if (wrap) wrap.style.display = "none";
+        if (!ok) { state("下载失败（点「检查更新」重试）"); return; }
         show("btn-update-install", true);
         state("下载完成，点「安装已下载的更新包」才会安装");
       };

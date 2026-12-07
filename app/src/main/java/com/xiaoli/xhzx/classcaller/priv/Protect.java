@@ -221,12 +221,24 @@ public final class Protect {
                 out.put("detail", "没有设备所有者权限，无法静默安装，请到系统里手动安装");
                 return out.toString();
             }
-            // 临时解除「禁装应用 / 来源未知」，否则会话提交会被拦
-            boolean cleared = false;
+            // 先记住「禁装应用 / 来源未知」现在的**真实状态**，装完按原样恢复。
+            // 注意：不能拿配置项猜（用户可能是在「设备保护」里手动开的），
+            // 否则一次更新就会把这条策略永久抹掉。
+            boolean hadInstallBlock = false;
+            boolean hadUnknownSourcesBlock = false;
+            try {
+                android.os.Bundle ur = dpm.getUserRestrictions(admin);
+                if (ur != null) {
+                    hadInstallBlock = ur.getBoolean(UserManager.DISALLOW_INSTALL_APPS, false);
+                    hadUnknownSourcesBlock =
+                            ur.getBoolean(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES, false);
+                }
+            } catch (Throwable ignored) {
+            }
+            // 临时解除，否则会话提交会被拦
             try {
                 dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS);
                 dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
-                cleared = true;
             } catch (Throwable ignored) {
             }
 
@@ -284,7 +296,9 @@ public final class Protect {
             session.commit(pi.getIntentSender());
 
             // 过一会儿把「禁装应用」恢复回去（装完才恢复，否则会被拦）
-            if (restoreBlock && cleared) {
+            final boolean restoreInstall = hadInstallBlock;
+            final boolean restoreUnknown = hadUnknownSourcesBlock;
+            if (restoreInstall || restoreUnknown) {
                 try {
                     final DevicePolicyManager d2 = dpm;
                     final ComponentName a2 = admin;
@@ -293,7 +307,14 @@ public final class Protect {
                                 @Override
                                 public void run() {
                                     try {
-                                        d2.addUserRestriction(a2, UserManager.DISALLOW_INSTALL_APPS);
+                                        if (restoreInstall) {
+                                            d2.addUserRestriction(a2,
+                                                    UserManager.DISALLOW_INSTALL_APPS);
+                                        }
+                                        if (restoreUnknown) {
+                                            d2.addUserRestriction(a2,
+                                                    UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
+                                        }
                                     } catch (Throwable ignored) {
                                     }
                                 }

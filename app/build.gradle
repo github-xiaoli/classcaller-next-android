@@ -11,8 +11,8 @@ android {
         // 需求：最低不大于安卓 9，越低越好 → 定在 Android 5.0（API 21）
         minSdk 21
         targetSdk 34
-        versionCode 22
-        versionName "0.2.20"
+        versionCode 23
+        versionName "0.2.21"
         resConfigs "zh", "en"
     }
 

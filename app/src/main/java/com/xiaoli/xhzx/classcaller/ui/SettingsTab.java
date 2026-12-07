@@ -720,6 +720,11 @@ public class SettingsTab {
                                     + (total > 0 ? " / " + String.format("%.1f", total / 1048576.0) : "")
                                     + " MB";
                             updateState.setText("正在下载 " + pct + "%（" + mb + "）");
+                        } else if ("done".equals(st)) {
+                            stopProgressPoll();
+                            updateProgress.setVisibility(View.GONE);
+                            updateState.setText("已下载完成，点「安装已下载的更新包」才会安装");
+                            btnUpdateInstall.setVisibility(View.VISIBLE);
                         } else if ("installing".equals(st) || "install_submitted".equals(st)) {
                             updateProgress.setIndeterminate(true);
                             updateState.setText("正在安装…完成后 App 会自动重启");
@@ -843,6 +848,10 @@ public class SettingsTab {
                 fireUpdate("update.download", dp, new ApiTask.Ok() {
                     @Override
                     public void on(JSONObject dd) {
+                        // 后台下载：结果由进度轮询给出，这里不要停
+                        if (dd != null && dd.optBoolean("async", false)) {
+                            return;
+                        }
                         stopProgressPoll();
                         if (dd != null && dd.optBoolean("ok")) {
                             // 下完就停住：装不装由你点，绝不自动装
