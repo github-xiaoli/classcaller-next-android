@@ -1024,7 +1024,13 @@ public final class Api {
         return o;
     }
 
-    /** 下载更新包到私有目录。 */
+    /**
+     * 下载更新包到私有目录。
+     *
+     * <p>每个镜像都有**硬性总时限**：OkHttp 的 connect/read 超时管不住 DNS 解析和
+     * TLS 握手前的等待，一旦卡住就会表现为「一直是 downloading、进度 0、没有日志」。
+     * 所以这里用 Future.get(deadline) 把「连接 + 收流」整体掐断，超时就换下一个源。
+     */
     private JSONObject updateDownload(JSONObject p) throws Exception {
         JSONObject out = new JSONObject();
         String url = p.optString("url", "");
@@ -1032,6 +1038,7 @@ public final class Api {
             url = updateCheck(p).optString("url", "");
         }
         if (url.length() == 0) {
+            dlState = "error";
             out.put("ok", false);
             out.put("error", "没有可下载的更新包地址");
             return out;
@@ -1039,7 +1046,6 @@ public final class Api {
         java.io.File f = updateFile();
         java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".part");
 
-        // 已经下好了就直接返回，别重复下一遍（镜像很慢，重复下最容易看起来像卡死）
         long expect = p.optLong("size", 0);
         if (expect <= 0) {
             expect = lastKnownSize;
@@ -1055,13 +1061,6 @@ public final class Api {
             return out;
         }
 
-        okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
-                .newBuilder()
-                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                // 20 秒没数据就当镜像挂了，换下一个；否则会像卡死一样等 60 秒
-                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .build();
-        // 依次尝试原地址和各个镜像：国内直连 github.com 经常被断
         java.util.List<String> candidates = new java.util.ArrayList<String>();
         candidates.add(url);
         if (isGithub(url)) {
@@ -1069,102 +1068,142 @@ public final class Api {
                 candidates.add(m + url);
             }
         }
-        okhttp3.Response r = null;
-        String used = url;
-        String lastErr = "";
-        for (String cand : candidates) {
-            try {
-                r = cl.newCall(new okhttp3.Request.Builder().url(cand)
-                        .addHeader("User-Agent", "ClassCallerAndroid")
-                        .build()).execute();
-                if (r.isSuccessful() && r.body() != null) {
-                    used = cand;
-                    break;
-                }
-                lastErr = "HTTP " + r.code();
-                try {
-                    r.close();
-                } catch (Throwable ignored) {
-                }
-                r = null;
-            } catch (Throwable e) {
-                lastErr = e.getClass().getSimpleName() + " " + e.getMessage();
-                r = null;
-            }
-        }
-        if (r == null) {
-            out.put("ok", false);
-            out.put("error", "下载失败：" + lastErr);
-            return out;
-        }
-        log("update", "下载地址：" + used);
         dlState = "downloading";
         dlDone = 0L;
-        dlTotal = r.body().contentLength();
-        java.io.InputStream in = r.body().byteStream();
-        java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
-        try {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            long total = 0;
-            while ((n = in.read(buf)) > 0) {
-                fos.write(buf, 0, n);
-                total += n;
-                dlDone = total;
-            }
-            fos.flush();
-            if (total < 4096) {
-                dlState = "error";
-                out.put("ok", false);
-                out.put("error", "下载内容异常（太小）");
-                return out;
-            }
-            // 校验 SHA-256：防止镜像/中间人把包换掉（version.json 里带了 sha256）
-            String want = p.optString("sha256", "");
-            if (want.length() == 0) {
-                want = lastKnownSha;
-            }
-            if (want.length() > 0) {
-                String got = sha256Of(tmp);
-                if (!want.equalsIgnoreCase(got)) {
-                    tmp.delete();
-                    dlState = "error";
-                    log("update", "更新包校验失败：期望 " + want + "，实际 " + got);
-                    out.put("ok", false);
-                    out.put("error", "更新包校验不通过（可能被篡改），已删除");
+        dlTotal = 0L;
+
+        String lastErr = "";
+        for (final String cand : candidates) {
+            java.util.concurrent.ExecutorService one =
+                    java.util.concurrent.Executors.newSingleThreadExecutor();
+            final java.io.File target = tmp;
+            log("update", "尝试下载源：" + hostOf(cand));
+            java.util.concurrent.Future<Long> fut = one.submit(new java.util.concurrent.Callable<Long>() {
+                @Override
+                public Long call() throws Exception {
+                    return fetchTo(cand, target);
+                }
+            });
+            try {
+                long total = fut.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (total >= 4096) {
+                    String want = p.optString("sha256", "");
+                    if (want.length() == 0) {
+                        want = lastKnownSha;
+                    }
+                    if (want.length() > 0) {
+                        String got = sha256Of(tmp);
+                        if (!want.equalsIgnoreCase(got)) {
+                            tmp.delete();
+                            dlState = "error";
+                            log("update", "校验失败：期望 " + want + "，实际 " + got);
+                            out.put("ok", false);
+                            out.put("error", "更新包校验不通过（可能被篡改），已删除");
+                            return out;
+                        }
+                    }
+                    if (f.exists() && !f.delete()) {
+                        out.put("ok", false);
+                        out.put("error", "旧更新包删不掉");
+                        return out;
+                    }
+                    tmp.renameTo(f);
+                    dlState = "done";
+                    dlDone = total;
+                    dlTotal = total;
+                    log("update", "更新包已下载：" + (total / 1024) + " KB（源：" + hostOf(cand) + "）");
+                    out.put("ok", true);
+                    out.put("size", total);
+                    out.put("path", f.getAbsolutePath());
+                    out.put("from", hostOf(cand));
                     return out;
                 }
+                lastErr = "内容太小（" + total + " 字节）";
+            } catch (java.util.concurrent.TimeoutException te) {
+                lastErr = "30 秒无进展（连接或握手卡住）";
+                try {
+                    fut.cancel(true);
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable e) {
+                Throwable c2 = (e.getCause() != null) ? e.getCause() : e;
+                lastErr = c2.getClass().getSimpleName() + " " + c2.getMessage();
+            } finally {
+                one.shutdownNow();
             }
-            if (f.exists() && !f.delete()) {
-                out.put("ok", false);
-                out.put("error", "旧更新包删不掉");
-                return out;
-            }
-            tmp.renameTo(f);
-            dlState = "done";
-            log("update", "更新包已下载：" + (total / 1024) + " KB");
+            log("update", "源不可用：" + hostOf(cand) + " → " + lastErr);
             try {
-                new java.io.File(ctx.getCacheDir(), "update-check.json").delete();
+                tmp.delete();
             } catch (Throwable ignored) {
             }
-            out.put("ok", true);
-            out.put("size", total);
-            out.put("path", f.getAbsolutePath());
+            dlDone = 0L;
+            dlTotal = 0L;
+        }
+        dlState = "error";
+        log("update", "下载失败：" + lastErr);
+        out.put("ok", false);
+        out.put("error", "下载失败：" + lastErr);
+        return out;
+    }
+
+    private static String hostOf(String url) {
+        try {
+            java.net.URI u = new java.net.URI(url);
+            String h = u.getHost();
+            return h == null ? url : h;
+        } catch (Throwable e) {
+            return url;
+        }
+    }
+
+    /** 单个源：连接 → 收到响应头后先报一次大小 → 收流写文件。返回收到的字节数。 */
+    private long fetchTo(String cand, java.io.File tmp) throws Exception {
+        okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
+                .newBuilder()
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .build();
+        okhttp3.Call call = cl.newCall(new okhttp3.Request.Builder().url(cand)
+                .addHeader("User-Agent", "ClassCallerAndroid")
+                .build());
+        okhttp3.Response r = call.execute();
+        try {
+            if (!r.isSuccessful() || r.body() == null) {
+                throw new java.io.IOException("HTTP " + r.code());
+            }
+            long len = r.body().contentLength();
+            dlTotal = len > 0 ? len : 0;
+            log("update", "已连上 " + hostOf(cand)
+                    + (len > 0 ? "，大小 " + (len / 1024) + " KB" : "，大小未知"));
+            java.io.InputStream in = r.body().byteStream();
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+            try {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    total += n;
+                    dlDone = total;
+                }
+                fos.flush();
+                return total;
+            } finally {
+                try {
+                    fos.close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
         } finally {
             try {
-                fos.close();
+                r.close();
             } catch (Throwable ignored) {
-            }
-            try {
-                in.close();
-            } catch (Throwable ignored) {
-            }
-            // 走到这里还没标记完成，说明中途失败了：别让界面一直转圈
-            if (!"done".equals(dlState)) {
-                dlState = "error";
             }
         }
-        return out;
     }
 
     /** 安装已下载的更新包：有设备所有者权限静默装，否则拉起系统安装界面。 */
