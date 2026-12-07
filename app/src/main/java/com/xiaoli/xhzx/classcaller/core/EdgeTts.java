@@ -38,18 +38,29 @@ public final class EdgeTts {
     private static final String TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
     private static final String WSS =
             "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
-    private static final String GEC_VERSION = "1-130.0.2849.68";
+    // 微软 2026 起要求 v2 版本头 + 魔改 SHA-256 的 token，
+    // 版本号跟官方 edge-tts 的 CHROMIUM_FULL_VERSION 同步（当前 143.0.3650.75）
+    private static final String GEC_VERSION = "2-143.0.3650.75";
     private static final long WIN_EPOCH = 11644473600L;
     /** Windows 文件时间的 5 分钟 = 3000000000（100ns 单位）。 */
     private static final long FIVE_MIN = 3000000000L;
 
+    /** 最近一次合成实际用的通道："edge"=微软晓晓（音质最好）/ "baidu"=百度兜底。 */
+    public static volatile String lastEngine = "";
+
     private EdgeTts() {
     }
 
+    /**
+     * 生成 Sec-MS-GEC（v2 格式："16位hex-64位hex"）。
+     *
+     * <p>算法从官方 edge-tts 7.4.2 的 drm.py 移植（见 {@link EdgeGec}）：
+     * 微软用的是**魔改过的 SHA-256**（初始状态/调度常量/轮常量都和标准不同），
+     * 再用 CS64 混一遍，最后拼成 cs64-sha256。以前用标准 SHA-256 算，
+     * 所以一直 403。
+     */
     public static String secMsGec() {
-        long ticks = (System.currentTimeMillis() / 1000L + WIN_EPOCH) * 10000000L;
-        ticks -= ticks % FIVE_MIN;
-        return sha256Upper(ticks + TRUSTED_TOKEN);
+        return EdgeGec.secMsGecV2(System.currentTimeMillis() / 1000L);
     }
 
     /**
@@ -102,6 +113,7 @@ public final class EdgeTts {
         String key = sha1(v + "|" + rate + "|" + text);
         final File out = new File(cacheDir, key + ".mp3");
         if (out.exists() && out.length() > 512) {
+            lastEngine = "edge(cache)";
             return out;
         }
 
@@ -121,9 +133,19 @@ public final class EdgeTts {
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .build();
 
-        WebSocket ws = client.newWebSocket(new Request.Builder().url(url)
-                .addHeader("User-Agent", "Mozilla/5.0")
-                .build(), new WebSocketListener() {
+        // 这些头是照抄官方 edge-tts 的 WSS_HEADERS：
+        // 少了 Origin / Pragma 等，微软会直接 403。
+        Request req = new Request.Builder().url(url)
+                .addHeader("Pragma", "no-cache")
+                .addHeader("Cache-Control", "no-cache")
+                .addHeader("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
+                .addHeader("Accept-Encoding", "gzip, deflate, br")
+                .addHeader("Accept-Language", "en-US,en;q=0.9")
+                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        + "Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")
+                .build();
+        WebSocket ws = client.newWebSocket(req, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
                 super.onOpen(webSocket, response);
@@ -209,6 +231,7 @@ public final class EdgeTts {
             fos = new FileOutputStream(out);
             fos.write(mp3);
             fos.flush();
+            lastEngine = "edge";
             return out;
         } catch (Exception e) {
             Log.w(TAG, "写入缓存失败", e);
@@ -345,6 +368,7 @@ public final class EdgeTts {
             fos = new FileOutputStream(out);
             fos.write(data);
             fos.flush();
+            lastEngine = "baidu";
             return out;
         } catch (Exception e) {
             Log.w(TAG, "百度语音失败：" + e);
