@@ -306,10 +306,15 @@ document.addEventListener("click", async (ev) => {
 });
 
 
+
+
+
+
 /* ---- 软件更新（cc-update-v2） ---- */
 (() => {
   const api = (cmd, p) => CC.api(cmd, p || {});
   const state = (m) => { const el = document.getElementById("update-state"); if (el) el.textContent = m; };
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? "" : "none"; };
   let pendingUrl = "";
 
   async function loadInfo() {
@@ -322,10 +327,8 @@ document.addEventListener("click", async (ev) => {
       if (sel && r.policy) sel.value = r.policy;
       const beta = document.getElementById("set-beta-channel");
       if (beta) beta.checked = !!r.beta;
-      const bb = document.getElementById("btn-update-beta");
-      if (bb) bb.classList.toggle("hidden", !r.beta);
-      const bi = document.getElementById("btn-update-install");
-      if (bi) bi.classList.toggle("hidden", !r.downloaded);
+      show("btn-update-beta", !!r.beta);
+      show("btn-update-install", !!r.downloaded);
     } catch (e) { /* 忽略 */ }
   }
 
@@ -334,7 +337,7 @@ document.addEventListener("click", async (ev) => {
     const wrap = document.getElementById("update-bar-wrap");
     const bar = document.getElementById("update-bar");
     let alive = true;
-    if (wrap) wrap.classList.remove("hidden");
+    if (wrap) wrap.style.display = "block";
     if (bar) bar.style.width = "0%";
     (async () => {
       while (alive) {
@@ -349,10 +352,16 @@ document.addEventListener("click", async (ev) => {
             if (bar) bar.style.width = "100%";
             state("正在安装…完成后设备会自动重启");
           }
-        } catch (e) { /* 忽略 */ }
+        } catch (e) {
+          // 老版本设备没有 update.progress：退化成一句"正在下载…"，别让人以为卡死
+          if (!window.__ccProgWarned) {
+            window.__ccProgWarned = true;
+            state("正在下载…（这个版本的设备不显示百分比，装上新版后就有进度条了）");
+          }
+        }
         await new Promise((r2) => setTimeout(r2, 400));
       }
-      if (wrap) wrap.classList.add("hidden");
+      if (wrap) wrap.style.display = "none";
     })();
     return () => { alive = false; };
   }
@@ -370,8 +379,7 @@ document.addEventListener("click", async (ev) => {
       stop();
       if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
       state("已下载 " + Math.round((d.size || 0) / 1024) + " KB，点「安装已下载的更新包」才会安装");
-      const bi = document.getElementById("btn-update-install");
-      if (bi) bi.classList.remove("hidden");
+      show("btn-update-install", true);
       pendingUrl = r.url;
     } catch (e) { state("检查失败：" + e.message); }
   }
@@ -399,8 +407,7 @@ document.addEventListener("click", async (ev) => {
       const j = await r.json();
       if (!j.ok) { state("上传失败：" + (j.error || "")); return; }
       state("上传完成（" + Math.round((j.size || 0) / 1024) + " KB），点「安装」才会安装");
-      const bi = document.getElementById("btn-update-install");
-      if (bi) bi.classList.remove("hidden");
+      show("btn-update-install", true);
     } catch (e) { state("上传失败：" + e.message); }
   }
 
@@ -437,8 +444,7 @@ document.addEventListener("click", async (ev) => {
         const d = await api("update.download", { url: r.url, sha256: r.sha256 || "" });
         stop();
         if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
-        const bi = document.getElementById("btn-update-install");
-        if (bi) bi.classList.remove("hidden");
+        show("btn-update-install", true);
         state("下载完成，点「安装已下载的更新包」才会安装");
       };
       btns[1].onclick = () => bar.remove();
