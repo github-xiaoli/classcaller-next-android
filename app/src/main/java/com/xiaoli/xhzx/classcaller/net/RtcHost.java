@@ -690,9 +690,11 @@ public final class RtcHost {
         r[0] = new Runnable() {
             @Override
             public void run() {
-                // 55 秒没收到 pong 就当长连已死：主动重连（比等系统超时快得多）
+                // 150 秒没收到 pong 才当长连已死：主动重连
                 long now = System.currentTimeMillis();
-                if (lastPong > 0 && now - lastPong > 55000) {
+                // 心跳容忍拉长到 150 秒：Worker 偶发慢一点就重连的话，
+            // 观众会被带着一起重连，多浏览器同时用就会不停掉线。
+            if (lastPong > 0 && now - lastPong > 150000) {
                     Store.get(ctx).log("p2p.retry", "信令心跳超时（"
                             + ((now - lastPong) / 1000) + " 秒无 pong），重连");
                     closeWs();

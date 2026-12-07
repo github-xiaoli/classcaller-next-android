@@ -1,8 +1,8 @@
 {
-  "version": "0.2.21",
+  "version": "0.2.22",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.21/ClassCaller-Android-v0.2.21-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.22/ClassCaller-Android-v0.2.22-release.apk",
   "size": 0,
-  "notes": "下载改后台线程(进度条能动)、已有完整包不重复下载、镜像断流20秒即换源、失败即报错；禁装策略按真实状态恢复。",
+  "notes": "信令心跳容忍 55s→150s，避免设备频繁重连导致多浏览器连接反复掉线。",
   "sha256": ""
 }
