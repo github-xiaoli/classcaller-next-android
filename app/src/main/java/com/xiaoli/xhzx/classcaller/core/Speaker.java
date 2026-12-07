@@ -367,7 +367,7 @@ public final class Speaker {
                 Log.w(TAG, "在线合成异常", e);
             }
             if (mp3 != null) {
-                Store.get(ctx).log("tts.edge", "在线语音合成成功：" + (mp3.length() / 1024) + " KB");
+                Store.get(ctx).log("tts.engine", "语音通道=" + EdgeTts.lastEngine + "（" + (mp3.length() / 1024) + " KB）");
                 if (notify) {
                     notifyStart(text);
                 }

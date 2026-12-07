@@ -1,5 +1,29 @@
 # 更新记录
 
+## v0.2.15（语音音质恢复成上游那种"微软晓晓"）
+
+**根因：微软把 edge-tts 的鉴权换成了 v2，我们一直 403，实际在偷偷用百度兜底**
+- 上游 Python 版用的是官方 `edge-tts` 库，微软改协议它跟着更新，所以音质一直正常；
+- 安卓版是手写的 WebSocket 实现，鉴权算法停留在旧版，从某次起固定 `403 Forbidden`，
+  代码静默回退到百度 `fanyi.baidu.com/gettts` —— 那是老式拼接朗读，所以听起来机械、断句生硬。
+
+**修复**
+- 新增 `core/EdgeGec.java`：完整移植官方 `edge-tts 7.4.2` 的 `drm.py`。
+  重点是微软用的是**魔改 SHA-256**（初始状态 `_SHA256_STATE`、调度常量 `_SHA256_SCHEDULE`、
+  `BLOCK_CONSTANTS[14]`、若干调整量全部非标准），再经 CS64 混合，
+  最终 token 形如 `<16位hex>-<64位hex>`。标准 SHA-256 算出来的值微软一律拒绝。
+- 版本头从 `1-130.0.2849.68` 更新为 `2-143.0.3650.75`（跟官方 `CHROMIUM_FULL_VERSION` 同步）。
+- 补齐 WebSocket 请求头：`Origin`（Edge 扩展 ID）、`Pragma`/`Cache-Control`、
+  `Accept-Encoding`、`Accept-Language`、Edge 的 User-Agent。少这些也会 403。
+
+**验证**
+- 移植正确性：4 个固定时间戳，Java 与官方 Python 输出**逐字节一致**。
+- 鉴权可用性：用新 token 对微软端点做 WebSocket 升级，返回 `HTTP/1.1 101 Switching Protocols`。
+
+**日志更准确**
+- 以前不管走哪个通道都写 `tts.edge"在线语音合成成功"`，误导排查。
+  现在记成 `tts.engine 语音通道=edge / baidu（xx KB）`，一眼看出实际用的是谁。
+
 ## v0.2.14（麦克风电平自检）
 
 **新增诊断：麦克风电平日志**
