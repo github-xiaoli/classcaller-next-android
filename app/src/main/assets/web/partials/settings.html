@@ -55,32 +55,45 @@
       <button id="btn-restart-app" class="btn">重启软件（只重启叫号器）</button>
       <button id="btn-restart-device" class="btn">重启设备（整台平板）</button>
     </div>
-    <h2>软件更新</h2>
+        <h2>软件更新</h2>
     <p class="hint" id="update-state">当前版本：—</p>
-    <div id="update-bar-wrap" class="hidden" style="margin:8px 0"><div style="height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden"><div id="update-bar" style="height:100%;width:0%;background:#1f6feb;transition:width .2s"></div></div></div>
-    <div class="form-grid">
-      <label>更新策略
-        <select id="set-update-policy">
-          <option value="none">不提示</option>
-          <option value="notify">有更新时在网页端提示（推荐）</option>
-          <option value="auto">自动下载并安装（需设备所有者权限）</option>
-        </select>
-      </label>
-      <label class="checkbox"><input id="set-beta-channel" type="checkbox" /> 内测开关（允许安装内测版）</label>
+
+    <div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 4px">
+      <div id="update-bar-wrap" style="display:none">
+        <div style="height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden">
+          <div id="update-bar" style="height:100%;width:0%;background:#1f6feb;transition:width .2s"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px">更新策略
+          <select id="set-update-policy" style="min-width:240px">
+            <option value="none">不提示</option>
+            <option value="notify">有更新时在网页端提示（推荐）</option>
+            <option value="auto">自动下载并安装（需设备所有者权限）</option>
+          </select>
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px">
+          <input id="set-beta-channel" type="checkbox" /> 内测开关（允许安装内测版）
+        </label>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="btn-update-check" class="btn">检查更新</button>
+        <button id="btn-update-beta" class="btn" style="display:none">检查最新内测版</button>
+        <button id="btn-update-install" class="btn primary" style="display:none">安装已下载的更新包</button>
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px">用本地 APK 更新</span>
+        <input id="update-apk" type="file" accept=".apk" />
+        <button id="btn-update-upload" class="btn">上传</button>
+      </div>
+
+      <p class="hint" style="margin:0">下载完成后不会自动安装，点「安装已下载的更新包」才会装。没有设备所有者权限时会打开系统安装界面，需要你手动点「安装」。</p>
     </div>
-    <div class="form-grid">
-      <button id="btn-update-check" class="btn">检查更新</button>
-      <button id="btn-update-beta" class="btn hidden">检查最新内测版</button>
-      <button id="btn-update-install" class="btn hidden">安装已下载的更新包</button>
-    </div>
-    <div class="form-grid">
-      <label>用本地 APK 更新
-        <input id="update-apk" type="file" accept=".apk" class="inline" />
-      </label>
-      <button id="btn-update-upload" class="btn">上传并安装</button>
-    </div>
-    <p class="hint">没有设备所有者权限时会自动打开系统安装界面，需要你手动点「安装」。</p>
-    <div class="modal-foot" style="padding-left:0"><button id="btn-save-personal" class="btn primary">保存设置</button></div>
+
+<div class="modal-foot" style="padding-left:0"><button id="btn-save-personal" class="btn primary">保存设置</button></div>
   </section>
 
   <!-- ============================ 内网服务 ============================ -->
