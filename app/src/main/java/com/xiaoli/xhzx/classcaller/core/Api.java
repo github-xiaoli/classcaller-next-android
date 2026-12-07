@@ -805,6 +805,8 @@ public final class Api {
             o.put("beta", cfg().bool("beta_channel"));
             java.io.File f = updateFile();
             boolean has = f != null && f.isFile() && f.length() > 4096;
+            // 设备所有者是否就绪：决定能否静默安装，否则只能弹系统安装界面
+            o.put("device_owner", com.xiaoli.xhzx.classcaller.priv.Priv.deviceOwnerReady(ctx));
             o.put("downloaded", has);
             o.put("downloaded_size", has ? f.length() : 0);
         } catch (Exception ignored) {

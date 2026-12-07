@@ -158,6 +158,15 @@ public final class Priv {
         }
     }
 
+    /** 设备所有者权限是否已就绪（Dhizuku 可用且已授权）。只读判断，不改任何策略。 */
+    public static boolean deviceOwnerReady(Context ctx) {
+        try {
+            return dhizukuAvailable(ctx) && dhizukuGranted();
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /**
      * 静默安装 APK。没有设备所有者权限时返回 ok=false / error=need_manual，
      * 由调用方拉起系统安装界面让用户手动点。
