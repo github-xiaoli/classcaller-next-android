@@ -48,6 +48,33 @@ public final class EdgeTts {
     /** 最近一次合成实际用的通道："edge"=微软晓晓（音质最好）/ "baidu"=百度兜底。 */
     public static volatile String lastEngine = "";
 
+    /**
+     * 熔断：edge 连不上时（例如本机网络到微软被重置），
+     * 不要每次都傻等超时 —— 否则每叫一次号都"卡一下"。
+     * 连续失败 {@link #EDGE_FAIL_LIMIT} 次后，{@link #EDGE_COOLDOWN_MS} 内直接走百度。
+     */
+    private static final int EDGE_FAIL_LIMIT = 2;
+    private static final long EDGE_COOLDOWN_MS = 10 * 60 * 1000L;
+    private static volatile int edgeFailCount = 0;
+    private static volatile long edgeBlockedUntil = 0L;
+
+    private static boolean edgeAllowed() {
+        return System.currentTimeMillis() >= edgeBlockedUntil;
+    }
+
+    private static void edgeFailed() {
+        int n = ++edgeFailCount;
+        if (n >= EDGE_FAIL_LIMIT) {
+            edgeBlockedUntil = System.currentTimeMillis() + EDGE_COOLDOWN_MS;
+            edgeFailCount = 0;
+        }
+    }
+
+    private static void edgeSucceeded() {
+        edgeFailCount = 0;
+        edgeBlockedUntil = 0L;
+    }
+
     private EdgeTts() {
     }
 
@@ -59,6 +86,16 @@ public final class EdgeTts {
      * 再用 CS64 混一遍，最后拼成 cs64-sha256。以前用标准 SHA-256 算，
      * 所以一直 403。
      */
+    /** 随机 32 位十六进制（大写），对应官方 Cookie: muid=… */
+    private static String muid() {
+        StringBuilder sb = new StringBuilder();
+        java.util.Random r = new java.util.Random();
+        for (int i = 0; i < 32; i++) {
+            sb.append("0123456789ABCDEF".charAt(r.nextInt(16)));
+        }
+        return sb.toString();
+    }
+
     public static String secMsGec() {
         return EdgeGec.secMsGecV2(System.currentTimeMillis() / 1000L);
     }
@@ -82,14 +119,19 @@ public final class EdgeTts {
      */
     public static File synth(android.content.Context ctx, String text, String voice, int rate) {
         File f = null;
-        try {
-            f = edge(ctx, text, voice, rate);
-        } catch (Throwable e) {
-            Log.w(TAG, "edge 通道异常", e);
+        if (edgeAllowed()) {
+            try {
+                f = edge(ctx, text, voice, rate);
+            } catch (Throwable e) {
+                Log.w(TAG, "edge 通道异常", e);
+            }
+            if (f != null) {
+                edgeSucceeded();
+                return f;
+            }
+            edgeFailed();
         }
-        if (f != null) {
-            return f;
-        }
+        // 熔断期内不再尝试 edge：直接百度，保证叫号立刻出声
         try {
             return baidu(ctx, text, rate);
         } catch (Throwable e) {
@@ -128,9 +170,10 @@ public final class EdgeTts {
         final AtomicReference<byte[]> audio = new AtomicReference<byte[]>(null);
         final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
 
+        // 超时压短：edge 不通时要尽快失败，好让百度通道接手（否则叫号会"卡一下"）
         OkHttpClient client = Tls.client(ctx).newBuilder()
-                .readTimeout(25, TimeUnit.SECONDS)
-                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .connectTimeout(5, TimeUnit.SECONDS)
                 .build();
 
         // 这些头是照抄官方 edge-tts 的 WSS_HEADERS：
@@ -139,8 +182,10 @@ public final class EdgeTts {
                 .addHeader("Pragma", "no-cache")
                 .addHeader("Cache-Control", "no-cache")
                 .addHeader("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
-                .addHeader("Accept-Encoding", "gzip, deflate, br")
                 .addHeader("Accept-Language", "en-US,en;q=0.9")
+                // 官方 edge-tts 必带 Cookie: muid=<32位hex>；
+                // 少了它服务端会在升级后断开（表现为 Connection reset）。
+                .addHeader("Cookie", "muid=" + muid() + ";")
                 .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                         + "AppleWebKit/537.36 (KHTML, like Gecko) "
                         + "Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")
@@ -156,9 +201,11 @@ public final class EdgeTts {
                             + "Path:speech.config\r\n\r\n"
                             + "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":"
                             + "{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"},"
-                            + "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}");
-                    String ssml = "<speak version='1' xmlns='http://www.w3.org/2001/10/synthesis'"
-                            + " xml:lang='zh-CN'><voice name='" + voiceName + "'><prosody pitch='+0Hz' rate='"
+                            + "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n");
+                    // 注意：version 必须是 1.0、外层 xml:lang 用 en-US（官方就是这么写的），
+                    // 写成 version='1' / zh-CN 服务端会直接断开连接。
+                    String ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis'"
+                            + " xml:lang='en-US'><voice name='" + voiceName + "'><prosody pitch='+0Hz' rate='"
                             + (rate >= 0 ? "+" : "") + rate + "%' volume='+0%'>"
                             + escapeXml(text) + "</prosody></voice></speak>";
                     webSocket.send("X-RequestId:" + connId + "\r\n"
@@ -206,6 +253,16 @@ public final class EdgeTts {
 
             @Override
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                // 合成成功后我们会主动 close()，OkHttp 随后还会回调一次 onFailure，
+                // 那不是真失败，别把日志刷脏。
+                if (!ok.get()) {
+                    try {
+                        Store.get(ctx).log("tts.edge", "edge 连接失败："
+                                + (t == null ? "?" : t.getClass().getSimpleName() + " " + t.getMessage())
+                                + (response == null ? "" : " code=" + response.code()));
+                    } catch (Throwable ignored) {
+                    }
+                }
                 super.onFailure(webSocket, t, response);
                 Log.w(TAG, "edge-tts 失败：" + t);
                 done.countDown();
