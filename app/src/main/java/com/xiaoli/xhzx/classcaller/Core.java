@@ -25,8 +25,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.16";
-    public static final String VERSION_CODE = "18";
+    public static final String VERSION_NAME = "0.2.17";
+    public static final String VERSION_CODE = "19";
 
     private static Context app;
     private static Api api;
@@ -86,6 +86,7 @@ public final class Core {
             Log.w(TAG, "局域网服务启动失败", e);
         }
         syncOrgName();
+        autoUpdateIfNeeded();
     }
 
     /**
@@ -133,6 +134,57 @@ public final class Core {
         } catch (Throwable e) {
             Log.w(TAG, "同步组织名称失败", e);
         }
+    }
+
+
+    /**
+     * 更新策略 = auto 时，后台检查并静默安装新版本。
+     *
+     * <p>只在启动时跑一次（等于天然节流），避免每次都联网。
+     * 没有设备所有者权限时不下载、也不弹任何东西 —— 因为装不上，
+     * 这种情况交给网页/设置页的手动按钮处理。
+     */
+    private static void autoUpdateIfNeeded() {
+        try {
+            if (!"auto".equals(Cfg.get(app).str("update_policy"))) {
+                return;
+            }
+        } catch (Throwable e) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(app).log("update", "自动更新策略：开始检查");
+                    org.json.JSONObject chk = api(app).dispatch("update.check",
+                            new org.json.JSONObject(), true);
+                    if (chk == null || !chk.optBoolean("has_update", false)) {
+                        com.xiaoli.xhzx.classcaller.core.Store.get(app).log("update", "自动更新：已是最新");
+                        return;
+                    }
+                    String latest = chk.optString("latest");
+                    com.xiaoli.xhzx.classcaller.core.Store.get(app).log("update",
+                            "自动更新：发现 " + latest + "，开始下载");
+                    org.json.JSONObject dp = new org.json.JSONObject();
+                    dp.put("url", chk.optString("url"));
+                    org.json.JSONObject dl = api(app).dispatch("update.download", dp, true);
+                    if (dl == null || !dl.optBoolean("ok")) {
+                        com.xiaoli.xhzx.classcaller.core.Store.get(app).log("update",
+                                "自动更新：下载失败 " + (dl == null ? "" : dl.optString("error")));
+                        return;
+                    }
+                    org.json.JSONObject ins = api(app).dispatch("update.install",
+                            new org.json.JSONObject(), true);
+                    boolean silent = ins != null && ins.optBoolean("silent");
+                    com.xiaoli.xhzx.classcaller.core.Store.get(app).log("update",
+                            silent ? ("自动更新：已静默安装 " + latest)
+                                   : ("自动更新：没有设备所有者权限，改为手动安装（" + latest + "）"));
+                } catch (Throwable e) {
+                    Log.w(TAG, "自动更新失败", e);
+                }
+            }
+        }, "auto-update").start();
     }
 
     /** 「重启软件」用：把网络相关的服务全停掉（不杀进程）。 */

@@ -75,6 +75,11 @@ public final class Cfg {
         // 「专用设备模式」：额外禁掉安装/卸载/应用管理。默认关 ——
         // 开了以后连本 App 自己都更新不了，维护前必须先撤销。
         d.put("kiosk_device", false);
+        // ---------- 软件更新 ----------
+        // none=不提示 / notify=网页端提示 / auto=自动下载并安装
+        d.put("update_policy", "notify");
+        d.put("beta_channel", false);   // 内测开关
+
         d.put("lan_token", "");
         d.put("write_settings_asked", false);   // 是否已经引导过「修改系统设置」授权          // 局域网登录用的 Cookie，存起来重启后仍有效
         return d;

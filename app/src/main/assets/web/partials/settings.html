@@ -55,6 +55,30 @@
       <button id="btn-restart-app" class="btn">重启软件（只重启叫号器）</button>
       <button id="btn-restart-device" class="btn">重启设备（整台平板）</button>
     </div>
+    <h2>软件更新</h2>
+    <p class="hint" id="update-state">当前版本：—</p>
+    <div class="form-grid">
+      <label>更新策略
+        <select id="set-update-policy">
+          <option value="none">不提示</option>
+          <option value="notify">有更新时在网页端提示（推荐）</option>
+          <option value="auto">自动下载并安装（需设备所有者权限）</option>
+        </select>
+      </label>
+      <label class="checkbox"><input id="set-beta-channel" type="checkbox" /> 内测开关（允许安装内测版）</label>
+    </div>
+    <div class="form-grid">
+      <button id="btn-update-check" class="btn">检查更新</button>
+      <button id="btn-update-beta" class="btn hidden">检查最新内测版</button>
+      <button id="btn-update-install" class="btn hidden">安装已下载的更新包</button>
+    </div>
+    <div class="form-grid">
+      <label>用本地 APK 更新
+        <input id="update-apk" type="file" accept=".apk" class="inline" />
+      </label>
+      <button id="btn-update-upload" class="btn">上传并安装</button>
+    </div>
+    <p class="hint">没有设备所有者权限时会自动打开系统安装界面，需要你手动点「安装」。</p>
     <div class="modal-foot" style="padding-left:0"><button id="btn-save-personal" class="btn primary">保存设置</button></div>
   </section>
 

@@ -69,6 +69,13 @@ public class SettingsTab {
     private final TextView privDetail;
     private final TextView aboutVersion;
 
+    private final TextView updateState;
+    private final android.widget.RadioGroup updatePolicy;
+    private final CheckBox updateBeta;
+    private final android.widget.Button btnUpdateCheck;
+    private final android.widget.Button btnUpdateBeta;
+    private final android.widget.Button btnUpdateInstall;
+
     private final List<String> voiceIds = new ArrayList<String>();
     private boolean loading;
 
@@ -105,6 +112,14 @@ public class SettingsTab {
         privKiosk = (CheckBox) root.findViewById(R.id.priv_kiosk);
         privDetail = (TextView) root.findViewById(R.id.priv_detail);
         aboutVersion = (TextView) root.findViewById(R.id.about_version);
+
+        // ---- 软件更新 ----
+        updateState = (TextView) root.findViewById(R.id.update_state);
+        updatePolicy = (android.widget.RadioGroup) root.findViewById(R.id.update_policy);
+        updateBeta = (CheckBox) root.findViewById(R.id.update_beta);
+        btnUpdateCheck = (android.widget.Button) root.findViewById(R.id.btn_update_check);
+        btnUpdateBeta = (android.widget.Button) root.findViewById(R.id.btn_update_beta);
+        btnUpdateInstall = (android.widget.Button) root.findViewById(R.id.btn_update_install);
 
         // 下拉框内容
         List<String> dupOpts = new ArrayList<String>();
@@ -239,6 +254,8 @@ public class SettingsTab {
                         }
                     }
                 });
+        wireUpdate(a);
+
         ((Button) root.findViewById(R.id.btn_test_tts)).setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -337,6 +354,20 @@ public class SettingsTab {
                         : "当前自定义音频：" + sf);
                 volumeEnabled.setChecked(cfg.optBoolean("volume_enabled", false));
                 volume.setText(String.valueOf(cfg.optInt("volume", 100)));
+
+                // ---- 软件更新 ----
+                String pol = cfg.optString("update_policy", "notify");
+                if ("none".equals(pol)) {
+                    updatePolicy.check(R.id.update_policy_none);
+                } else if ("auto".equals(pol)) {
+                    updatePolicy.check(R.id.update_policy_auto);
+                } else {
+                    updatePolicy.check(R.id.update_policy_notify);
+                }
+                boolean beta = cfg.optBoolean("beta_channel", false);
+                updateBeta.setChecked(beta);
+                btnUpdateBeta.setVisibility(beta ? View.VISIBLE : View.GONE);
+                updateState.setText("当前版本：" + com.xiaoli.xhzx.classcaller.Core.VERSION_NAME);
 
                 // 发音人列表
                 voiceIds.clear();
@@ -649,6 +680,122 @@ public class SettingsTab {
                 });
             }
         }).start();
+    }
+
+
+    /** 跑一条需要结果的命令（ApiTask.fire 的第 4 个参数是提示文案，不是回调）。 */
+    private void fireUpdate(String cmd, JSONObject payload, ApiTask.Ok ok) {
+        ApiTask.run(a, cmd, payload, ok, null);
+    }
+
+    /** 软件更新：策略单选、内测开关、检查、安装。 */
+    private void wireUpdate(final android.app.Activity a) {
+        updatePolicy.setOnCheckedChangeListener(new android.widget.RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.RadioGroup g, int checkedId) {
+                String pol = checkedId == R.id.update_policy_none ? "none"
+                        : (checkedId == R.id.update_policy_auto ? "auto" : "notify");
+                JSONObject patch = new JSONObject();
+                try {
+                    patch.put("update_policy", pol);
+                } catch (Exception ignored) {
+                }
+                ApiTask.fire(a, "settings.set", patch, null);
+                Ui.toast(a, "更新策略已保存：" + ("none".equals(pol) ? "不提示"
+                        : ("auto".equals(pol) ? "自动下载安装" : "有更新时网页提示")));
+            }
+        });
+
+        updateBeta.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton v, boolean checked) {
+                JSONObject patch = new JSONObject();
+                try {
+                    patch.put("beta_channel", checked);
+                } catch (Exception ignored) {
+                }
+                ApiTask.fire(a, "settings.set", patch, null);
+                btnUpdateBeta.setVisibility(checked ? View.VISIBLE : View.GONE);
+            }
+        });
+
+        btnUpdateCheck.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkUpdate(false);
+            }
+        });
+        btnUpdateBeta.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkUpdate(true);
+            }
+        });
+        btnUpdateInstall.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                updateState.setText("正在安装…");
+                fireUpdate("update.install", new JSONObject(), new ApiTask.Ok() {
+                    @Override
+                    public void on(JSONObject d) {
+                        if (d != null && d.optBoolean("ok")) {
+                            boolean silent = d.optBoolean("silent");
+                            updateState.setText(silent ? "已提交安装，App 会自动重启"
+                                    : d.optString("detail", "已打开系统安装界面"));
+                        } else {
+                            updateState.setText("安装失败：" + (d == null ? "无响应" : d.optString("error")));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** 检查更新；beta=true 时连内测版一起看。 */
+    private void checkUpdate(final boolean beta) {
+        updateState.setText(beta ? "正在检查最新内测版…" : "正在检查更新…");
+        JSONObject p = new JSONObject();
+        try {
+            p.put("beta", beta);
+            // 手动点的检查一定拿最新结果，不用 6 小时缓存
+            p.put("force", true);
+        } catch (Exception ignored) {
+        }
+        fireUpdate("update.check", p, new ApiTask.Ok() {
+            @Override
+            public void on(JSONObject d) {
+                if (d == null || !d.optBoolean("ok", false)) {
+                    updateState.setText("检查失败：" + (d == null ? "无响应" : d.optString("error")));
+                    return;
+                }
+                if (!d.optBoolean("has_update", false)) {
+                    updateState.setText("已是最新版本（" + d.optString("current") + "）"
+                            + (beta ? " · 含内测通道" : ""));
+                    btnUpdateInstall.setVisibility(View.GONE);
+                    return;
+                }
+                String latest = d.optString("latest");
+                updateState.setText("发现新版本 " + latest + "（当前 " + d.optString("current") + "）"
+                        + "，正在下载…");
+                JSONObject dp = new JSONObject();
+                try {
+                    dp.put("url", d.optString("url"));
+                } catch (Exception ignored) {
+                }
+                fireUpdate("update.download", dp, new ApiTask.Ok() {
+                    @Override
+                    public void on(JSONObject dd) {
+                        if (dd != null && dd.optBoolean("ok")) {
+                            updateState.setText("已下载完成，点下方按钮安装");
+                            btnUpdateInstall.setVisibility(View.VISIBLE);
+                        } else {
+                            updateState.setText("下载失败："
+                                    + (dd == null ? "无响应" : dd.optString("error")));
+                        }
+                    }
+                });
+            }
+        });
     }
 
     private void applyProtection() {

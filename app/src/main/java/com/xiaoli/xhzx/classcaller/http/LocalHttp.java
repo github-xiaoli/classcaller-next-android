@@ -362,6 +362,53 @@ public final class LocalHttp {
                 }
                 return;
             }
+            // ---- 更新包上传：网页把 APK 传上来，随后可点「安装」 ----
+            if ("/api/update/upload".equals(path) && "POST".equals(method)) {
+                if (Cfg.get(ctx).bool("pin_required_lan") && !local && !authed(headers)) {
+                    sendJson(sock, 401, err("need_login", "需要先输入 PIN 码"), null);
+                    return;
+                }
+                try {
+                    String ct = headers.get("content-type");
+                    int sep = ct == null ? -1 : ct.indexOf("boundary=");
+                    if (sep < 0) {
+                        sendJson(sock, 400, err("bad_request", "不是 multipart 上传"), null);
+                        return;
+                    }
+                    String boundary = ct.substring(sep + 9).trim();
+                    if (boundary.startsWith("\"") && boundary.endsWith("\"")) {
+                        boundary = boundary.substring(1, boundary.length() - 1);
+                    }
+                    Object[] part = multipartFile(body, boundary);
+                    if (part == null) {
+                        sendJson(sock, 400, err("bad_request", "没找到文件内容"), null);
+                        return;
+                    }
+                    byte[] data = (byte[]) part[1];
+                    if (data == null || data.length < 4096) {
+                        sendJson(sock, 400, err("bad_request", "文件太小，不像 APK"), null);
+                        return;
+                    }
+                    java.io.File f = new java.io.File(ctx.getFilesDir(), "update.apk");
+                    java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".part");
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+                    fos.write(data);
+                    fos.flush();
+                    fos.close();
+                    if (f.exists()) {
+                        f.delete();
+                    }
+                    tmp.renameTo(f);
+                    Store.get(ctx).log("update", "网页上传更新包：" + (data.length / 1024) + " KB");
+                    JSONObject o = new JSONObject();
+                    o.put("ok", true);
+                    o.put("size", data.length);
+                    sendJson(sock, 200, o, null);
+                } catch (Throwable e) {
+                    sendJson(sock, 500, err("upload_failed", String.valueOf(e.getMessage())), null);
+                }
+                return;
+            }
             if ("/plain".equals(path)) {
                 sendText(sock, 200, "text/html; charset=utf-8",
                         "<meta charset=utf-8><h3>服务正常</h3><p>端口 " + port

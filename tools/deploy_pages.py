@@ -43,7 +43,30 @@ def prepare() -> None:
                    check=True)
     n = sum(len(files) for _d, _s, files in os.walk(OUT))
     print("远端版产物：%s（%d 个文件）" % (OUT, n))
+    copy_version_json(OUT)
     bump_asset_version(OUT)
+
+
+
+def copy_version_json(out: str) -> None:
+    """把仓库根目录里的 version.json / version-beta.json 复制到发布目录。
+
+    这两个文件**进仓库、受版本管理**：发版时随代码一起改、一起 review，
+    发布只是复制。设备与网页只读这两个静态文件，
+    **完全不调 GitHub API**（未鉴权每小时仅 60 次，网页一多就被限流）。
+    """
+    for name in ("version.json", "version-beta.json"):
+        src = os.path.join(ROOT, name)
+        if not os.path.isfile(src):
+            print("  ! 缺少", name, "（跳过）")
+            continue
+        with io.open(src, encoding="utf-8-sig") as f:
+            data = f.read()
+        with io.open(os.path.join(out, name), "w", encoding="utf-8", newline="") as f:
+            f.write(data)
+        print("  + 复制", name)
+
+
 
 
 def bump_asset_version(out: str) -> None:

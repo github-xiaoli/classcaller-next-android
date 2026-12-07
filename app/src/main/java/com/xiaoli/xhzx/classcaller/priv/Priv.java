@@ -158,6 +158,32 @@ public final class Priv {
         }
     }
 
+    /**
+     * 静默安装 APK。没有设备所有者权限时返回 ok=false / error=need_manual，
+     * 由调用方拉起系统安装界面让用户手动点。
+     */
+    public static JSONObject installApk(Context ctx, String path, final boolean restoreBlock) {
+        final java.io.File apk = new java.io.File(path == null ? "" : path);
+        try {
+            if (dhizukuAvailable(ctx) && dhizukuGranted()) {
+                String r = withService(ctx, new Call() {
+                    @Override
+                    public String run(CcUserService.Client c) {
+                        return c.installApk(apk, restoreBlock);
+                    }
+                });
+                if (r == null) {
+                    return fallback("Dhizuku 服务没连上");
+                }
+                return new JSONObject(r);
+            }
+            return fallback("没有设备所有者权限，无法静默安装");
+        } catch (Throwable e) {
+            Log.w(TAG, "installApk 失败", e);
+            return fallback(String.valueOf(e.getMessage()));
+        }
+    }
+
     /** 重启设备（需要设备所有者权限，走 Dhizuku 用户服务）。 */
     public static JSONObject reboot(Context ctx) {
         JSONObject o = new JSONObject();
