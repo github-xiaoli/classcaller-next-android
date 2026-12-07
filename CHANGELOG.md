@@ -1,5 +1,22 @@
 # 更新记录
 
+## v0.2.19（修好「没有设备所有者权限」时的手动安装）
+
+**问题：手动安装这条路一直是坏的**
+- 降级分支用的是 `Uri.fromFile` + `ACTION_VIEW`，Android 7 起必然抛
+  `FileUriExposedException`，所以「请手动点安装」这句提示后面其实什么都不会弹。
+- 清单里也漏了 `REQUEST_INSTALL_PACKAGES` 权限。
+
+**改法**
+- 没有设备所有者权限时，自己开一个 **需要用户确认** 的 `PackageInstaller` 会话
+  （不调 `setRequireUserAction(USER_ACTION_NOT_REQUIRED)`），
+  系统会正常弹出安装界面，由用户点「安装」——这就是「没权限就强制手动更新」。
+- 补上 `REQUEST_INSTALL_PACKAGES` 权限。
+
+**网页**
+- 「软件更新」卡片重写为显式 flex 行，修掉按钮重叠；按钮显隐改用 `style.display`。
+- 老版本设备（没有 `update.progress`）时退化成文字提示，不会像卡死。
+
 ## v0.2.18（更新体验与安全校验）
 
 **进度条**
