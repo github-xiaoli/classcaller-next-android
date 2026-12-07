@@ -1,7 +1,7 @@
 ﻿{
-  "version": "0.2.17",
-  "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.17/ClassCaller-Android-v0.2.17-release.apk",
-  "size": 0,
-  "notes": "软件更新功能：更新策略（不提示/网页提示/自动安装）、内测通道、网页上传 APK、设备所有者静默安装；禁装策略下仍可更新。"
+    "version":  "0.2.17",
+    "prerelease":  false,
+    "apk":  "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.17/ClassCaller-Android-v0.2.17-release.apk",
+    "size":  15753657,
+    "notes":  "软件更新功能：更新策略（不提示/网页提示/自动安装）、内测通道、网页上传 APK、设备所有者静默安装；禁装策略下仍可更新。"
 }
