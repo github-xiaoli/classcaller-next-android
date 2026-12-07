@@ -357,6 +357,11 @@ def add_update_card(out: str) -> None:
       </label>
       <label class="checkbox"><input id="set-beta-channel" type="checkbox" /> 内测开关（允许安装内测版）</label>
     </div>
+    <div id="update-bar-wrap" class="hidden" style="margin:8px 0">
+      <div style="height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden">
+        <div id="update-bar" style="height:100%;width:0%;background:#1f6feb;transition:width .2s"></div>
+      </div>
+    </div>
     <div class="form-grid">
       <button id="btn-update-check" class="btn">检查更新</button>
       <button id="btn-update-beta" class="btn hidden">检查最新内测版</button>
@@ -413,13 +418,44 @@ def add_update_card(out: str) -> None:
       if (!r.ok) { state("检查失败：" + (r.error || "")); return; }
       if (!r.has_update) { state("已是最新版本（" + r.current + "）"); return; }
       state("发现新版本 " + r.latest + "，正在下载…");
-      const d = await api("update.download", { url: r.url });
+      const stop = pollProgress();
+      const d = await api("update.download", { url: r.url, sha256: r.sha256 || "" });
+      stop();
       if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
-      state("已下载 " + Math.round((d.size || 0) / 1024) + " KB，点「安装」");
+      // 下载完就停住：装不装由你点
+      state("已下载 " + Math.round((d.size || 0) / 1024) + " KB，点「安装已下载的更新包」才会安装");
       const bi = document.getElementById("btn-update-install");
       if (bi) bi.classList.remove("hidden");
       pendingUrl = r.url;
     } catch (e) { state("检查失败：" + e.message); }
+  }
+
+  /** 轮询下载/安装进度，返回停止函数。 */
+  function pollProgress() {
+    const wrap = document.getElementById("update-bar-wrap");
+    const bar = document.getElementById("update-bar");
+    let alive = true;
+    if (wrap) wrap.classList.remove("hidden");
+    if (bar) bar.style.width = "0%";
+    (async () => {
+      while (alive) {
+        try {
+          const p = await api("update.progress");
+          if (p.state === "downloading") {
+            if (bar) bar.style.width = (p.percent || 0) + "%";
+            state("正在下载 " + (p.percent || 0) + "%（"
+              + (p.done / 1048576).toFixed(1)
+              + (p.total ? " / " + (p.total / 1048576).toFixed(1) : "") + " MB）");
+          } else if (p.state === "installing" || p.state === "install_submitted") {
+            if (bar) bar.style.width = "100%";
+            state("正在安装…完成后设备会自动重启");
+          }
+        } catch (e) { /* 忽略 */ }
+        await new Promise((r2) => setTimeout(r2, 400));
+      }
+      if (wrap) wrap.classList.add("hidden");
+    })();
+    return () => { alive = false; };
   }
 
   async function doInstall() {
@@ -476,9 +512,14 @@ def add_update_card(out: str) -> None:
       btns[0].onclick = async () => {
         bar.remove();
         state("正在下载新版本…");
-        const d = await api("update.download", { url: r.url });
-        if (d.ok) doInstall();
-        else state("下载失败：" + (d.error || ""));
+        const stop = pollProgress();
+        const d = await api("update.download", { url: r.url, sha256: r.sha256 || "" });
+        stop();
+        if (!d.ok) { state("下载失败：" + (d.error || "")); return; }
+        // 不自动安装：给一个明确的按钮让人点
+        const bi = document.getElementById("btn-update-install");
+        if (bi) bi.classList.remove("hidden");
+        state("下载完成，点「安装已下载的更新包」才会安装");
       };
       btns[1].onclick = () => bar.remove();
       document.body.appendChild(bar);
