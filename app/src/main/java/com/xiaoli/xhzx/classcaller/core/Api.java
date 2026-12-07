@@ -250,6 +250,9 @@ public final class Api {
             if ("update.download".equals(c)) {
                 return updateDownload(p);
             }
+            if ("update.progress".equals(c)) {
+                return updateProgress();
+            }
             if ("update.install".equals(c)) {
                 return updateInstall();
             }
@@ -650,6 +653,144 @@ public final class Api {
 
     // ================================================================== 软件更新
 
+    /** 下载进度（供界面轮询显示进度条）。 */
+    static volatile String dlState = "idle";
+    static volatile long dlDone = 0L;
+    static volatile long dlTotal = 0L;
+
+    /** 上一次 update.check 读到的包指纹（网页端下载时只传 url，用它兜底校验）。 */
+    static volatile String lastKnownSha = "";
+
+    private static String sha256Of(java.io.File f) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                byte[] b = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    md.update(b, 0, n);
+                }
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            for (byte x : md.digest()) {
+                sb.append(String.format("%02x", x));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private JSONObject updateProgress() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("state", dlState);
+            o.put("done", dlDone);
+            o.put("total", dlTotal);
+            o.put("percent", dlTotal > 0 ? (int) (dlDone * 100 / dlTotal) : 0);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    /**
+     * 安装前校验，防装错东西。
+     *
+     * <ol>
+     *   <li><b>包名</b>必须是本 App —— 否则系统会把别的应用当新应用静默装上去；</li>
+     *   <li><b>签名</b>必须与已安装的一致 —— 防冒充、防换签名覆盖；</li>
+     *   <li><b>版本号不得更低</b> —— 防降级到有漏洞的旧版。</li>
+     * </ol>
+     *
+     * @return 有问题返回带 error 的 JSON；没问题返回 null
+     */
+    private JSONObject validateApk(java.io.File f) {
+        JSONObject err = new JSONObject();
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            int flags = android.os.Build.VERSION.SDK_INT >= 28
+                    ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo inApk =
+                    pm.getPackageArchiveInfo(f.getAbsolutePath(), flags);
+            if (inApk == null) {
+                err.put("ok", false);
+                err.put("error", "这个文件不是有效的 APK");
+                return err;
+            }
+            String self = ctx.getPackageName();
+            if (!self.equals(inApk.packageName)) {
+                err.put("ok", false);
+                err.put("error", "这是别的应用（" + inApk.packageName + "），已拒绝安装");
+                log("update", "拒绝安装：包名不符 " + inApk.packageName);
+                return err;
+            }
+            android.content.pm.PackageInfo mine = pm.getPackageInfo(self, flags);
+            String apkSigner = signerOf(inApk);
+            String mySigner = signerOf(mine);
+            if (apkSigner.length() == 0 || !apkSigner.equals(mySigner)) {
+                err.put("ok", false);
+                err.put("error", "更新包签名与当前 App 不一致，已拒绝安装");
+                log("update", "拒绝安装：签名不符 " + apkSigner + " vs " + mySigner);
+                return err;
+            }
+            long inVer = inApk.getLongVersionCode();
+            long myVer = mine.getLongVersionCode();
+            if (inVer < myVer) {
+                err.put("ok", false);
+                err.put("error", "更新包版本更低（" + inVer + " < " + myVer + "），已拒绝降级");
+                log("update", "拒绝安装：降级 " + inVer + " < " + myVer);
+                return err;
+            }
+        } catch (Throwable e) {
+            try {
+                err.put("ok", false);
+                err.put("error", "校验更新包失败：" + e.getMessage());
+            } catch (Exception ignored) {
+            }
+            return err;
+        }
+        return null;
+    }
+
+    /** APK 签名证书的 SHA-256，用来判断是不是同一个签名。 */
+    private static String signerOf(android.content.pm.PackageInfo pi) {
+        try {
+            byte[] cert;
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.content.pm.SigningInfo si = pi.signingInfo;
+                if (si == null) {
+                    return "";
+                }
+                android.content.pm.Signature[] arr = si.hasMultipleSigners()
+                        ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+                if (arr == null || arr.length == 0) {
+                    return "";
+                }
+                cert = arr[0].toByteArray();
+            } else {
+                if (pi.signatures == null || pi.signatures.length == 0) {
+                    return "";
+                }
+                cert = pi.signatures[0].toByteArray();
+            }
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            StringBuilder sb = new StringBuilder();
+            for (byte x : md.digest(cert)) {
+                sb.append(String.format("%02x", x));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
     private java.io.File updateFile() {
         return new java.io.File(ctx.getFilesDir(), "update.apk");
     }
@@ -727,6 +868,8 @@ public final class Api {
         out.put("url", proxied(info.optString("apk", "")));
         out.put("url_direct", info.optString("apk", ""));
         out.put("size", info.optLong("size", 0));
+        out.put("sha256", info.optString("sha256", ""));
+        lastKnownSha = info.optString("sha256", "");
         out.put("channel", beta ? "beta" : "stable");
         try {
             writeText(cache, out.toString());
@@ -890,6 +1033,9 @@ public final class Api {
             return out;
         }
         log("update", "下载地址：" + used);
+        dlState = "downloading";
+        dlDone = 0L;
+        dlTotal = r.body().contentLength();
         java.io.InputStream in = r.body().byteStream();
         java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
         try {
@@ -899,12 +1045,30 @@ public final class Api {
             while ((n = in.read(buf)) > 0) {
                 fos.write(buf, 0, n);
                 total += n;
+                dlDone = total;
             }
             fos.flush();
             if (total < 4096) {
+                dlState = "error";
                 out.put("ok", false);
                 out.put("error", "下载内容异常（太小）");
                 return out;
+            }
+            // 校验 SHA-256：防止镜像/中间人把包换掉（version.json 里带了 sha256）
+            String want = p.optString("sha256", "");
+            if (want.length() == 0) {
+                want = lastKnownSha;
+            }
+            if (want.length() > 0) {
+                String got = sha256Of(tmp);
+                if (!want.equalsIgnoreCase(got)) {
+                    tmp.delete();
+                    dlState = "error";
+                    log("update", "更新包校验失败：期望 " + want + "，实际 " + got);
+                    out.put("ok", false);
+                    out.put("error", "更新包校验不通过（可能被篡改），已删除");
+                    return out;
+                }
             }
             if (f.exists() && !f.delete()) {
                 out.put("ok", false);
@@ -912,6 +1076,7 @@ public final class Api {
                 return out;
             }
             tmp.renameTo(f);
+            dlState = "done";
             log("update", "更新包已下载：" + (total / 1024) + " KB");
             try {
                 new java.io.File(ctx.getCacheDir(), "update-check.json").delete();
@@ -942,14 +1107,22 @@ public final class Api {
             out.put("error", "还没有下载更新包");
             return out;
         }
+        JSONObject bad = validateApk(f);
+        if (bad != null) {
+            log("update", "拒绝安装：" + bad.optString("error"));
+            return bad;
+        }
+        dlState = "installing";
         JSONObject r = com.xiaoli.xhzx.classcaller.priv.Priv.installApk(
                 ctx, f.getAbsolutePath(), cfg().bool("kiosk_device"));
         if (r != null && r.optBoolean("ok")) {
+            dlState = "install_submitted";
             log("update", "已提交静默安装（设备所有者权限）");
             out.put("ok", true);
             out.put("silent", true);
             return out;
         }
+        dlState = "manual";
         String err = r == null ? "" : r.optString("error", "");
         log("update", "静默安装不可用（" + err + "），改为手动安装");
         out.put("silent", false);

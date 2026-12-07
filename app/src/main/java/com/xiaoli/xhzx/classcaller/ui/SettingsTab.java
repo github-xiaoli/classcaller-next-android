@@ -75,6 +75,7 @@ public class SettingsTab {
     private final android.widget.Button btnUpdateCheck;
     private final android.widget.Button btnUpdateBeta;
     private final android.widget.Button btnUpdateInstall;
+    private final android.widget.ProgressBar updateProgress;
 
     private final List<String> voiceIds = new ArrayList<String>();
     private boolean loading;
@@ -120,6 +121,7 @@ public class SettingsTab {
         btnUpdateCheck = (android.widget.Button) root.findViewById(R.id.btn_update_check);
         btnUpdateBeta = (android.widget.Button) root.findViewById(R.id.btn_update_beta);
         btnUpdateInstall = (android.widget.Button) root.findViewById(R.id.btn_update_install);
+        updateProgress = (android.widget.ProgressBar) root.findViewById(R.id.update_progress);
 
         // 下拉框内容
         List<String> dupOpts = new ArrayList<String>();
@@ -683,6 +685,61 @@ public class SettingsTab {
     }
 
 
+
+    private Runnable progressPoll;
+    private final android.os.Handler uiHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** 下载/安装期间每隔 400ms 拉一次进度，更新进度条。 */
+    private void startProgressPoll() {
+        updateProgress.setVisibility(View.VISIBLE);
+        updateProgress.setIndeterminate(true);
+        updateProgress.setProgress(0);
+        if (progressPoll != null) {
+            return;
+        }
+        progressPoll = new Runnable() {
+            @Override
+            public void run() {
+                fireUpdate("update.progress", new JSONObject(), new ApiTask.Ok() {
+                    @Override
+                    public void on(JSONObject p) {
+                        if (p == null) {
+                            return;
+                        }
+                        String st = p.optString("state", "idle");
+                        int pct = p.optInt("percent", 0);
+                        if ("downloading".equals(st)) {
+                            updateProgress.setIndeterminate(pct <= 0);
+                            if (pct > 0) {
+                                updateProgress.setProgress(pct);
+                            }
+                            long done = p.optLong("done", 0);
+                            long total = p.optLong("total", 0);
+                            String mb = String.format("%.1f", done / 1048576.0)
+                                    + (total > 0 ? " / " + String.format("%.1f", total / 1048576.0) : "")
+                                    + " MB";
+                            updateState.setText("正在下载 " + pct + "%（" + mb + "）");
+                        } else if ("installing".equals(st) || "install_submitted".equals(st)) {
+                            updateProgress.setIndeterminate(true);
+                            updateState.setText("正在安装…完成后 App 会自动重启");
+                        } else if ("error".equals(st)) {
+                            updateProgress.setVisibility(View.GONE);
+                        }
+                    }
+                });
+                if (progressPoll != null) {
+                    uiHandler.postDelayed(this, 400);
+                }
+            }
+        };
+        uiHandler.post(progressPoll);
+    }
+
+    private void stopProgressPoll() {
+        progressPoll = null;
+    }
+
     /** 跑一条需要结果的命令（ApiTask.fire 的第 4 个参数是提示文案，不是回调）。 */
     private void fireUpdate(String cmd, JSONObject payload, ApiTask.Ok ok) {
         ApiTask.run(a, cmd, payload, ok, null);
@@ -782,11 +839,15 @@ public class SettingsTab {
                     dp.put("url", d.optString("url"));
                 } catch (Exception ignored) {
                 }
+                startProgressPoll();
                 fireUpdate("update.download", dp, new ApiTask.Ok() {
                     @Override
                     public void on(JSONObject dd) {
+                        stopProgressPoll();
                         if (dd != null && dd.optBoolean("ok")) {
-                            updateState.setText("已下载完成，点下方按钮安装");
+                            // 下完就停住：装不装由你点，绝不自动装
+                            updateProgress.setVisibility(View.GONE);
+                            updateState.setText("已下载完成，点「安装已下载的更新包」才会安装");
                             btnUpdateInstall.setVisibility(View.VISIBLE);
                         } else {
                             updateState.setText("下载失败："
