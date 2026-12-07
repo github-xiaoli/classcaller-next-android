@@ -2,7 +2,7 @@
   "version": "0.2.23",
   "prerelease": false,
   "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.23/ClassCaller-Android-v0.2.23-release.apk",
-  "size": 0,
+  "size": 15762686,
   "notes": "更新页显示「可静默安装 / 无设备所有者权限」；便于确认设备所有者状态。",
-  "sha256": ""
+  "sha256": "eb62a966f12e45f3a1b8e1018490d5d5018ef9f70fef4381eea55530cbae9464"
 }
