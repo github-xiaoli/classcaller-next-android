@@ -20,13 +20,10 @@
       setText("roster-count", s.roster_count);
       const dot = $("status-dot");
       if (dot) dot.className = "dot " + (s.lan_ips && s.lan_ips.length ? "ok" : "err");
-      // 老师名称以「浏览器本地保存」为准：换一台叫号器连接时，名字不会跟着变
+      // 老师名称只认「本浏览器保存的」：绝不从叫号器读。
+      // 否则别的老师打开网页会带上上一位老师设的名字，语音就会叫错人。
       const savedTeacher = localStorage.getItem("cc_teacher");
-      if (savedTeacher !== null && savedTeacher !== "") {
-        state.teacher = savedTeacher;
-      } else {
-        state.teacher = s.teacher || state.teacher;
-      }
+      state.teacher = savedTeacher === null ? "" : savedTeacher;
       const teacherInput = $("teacher-name");
       if (teacherInput && document.activeElement !== teacherInput) {
         teacherInput.value = state.teacher || "";
