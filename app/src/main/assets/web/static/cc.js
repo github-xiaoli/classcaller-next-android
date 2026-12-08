@@ -51,7 +51,18 @@ const CC = (() => {
     return sessionPromise;
   }
 
-  function devices() {
+  function renameDevice(host, name) {
+  try {
+    const list = JSON.parse(localStorage.getItem(LS_DEVICES) || "[]");
+    const arr = Array.isArray(list) ? list : [];
+    for (const d of arr) {
+      if (d && d.hostname === host) d.name = name;
+    }
+    localStorage.setItem(LS_DEVICES, JSON.stringify(arr));
+  } catch (e) { /* 忽略 */ }
+}
+
+function devices() {
     try {
       const list = JSON.parse(localStorage.getItem(LS_DEVICES) || "[]");
       return Array.isArray(list) ? list.filter((d) => d && d.hostname) : [];
@@ -232,6 +243,7 @@ const CC = (() => {
           '<div class="cc-dev-row" data-host="' + esc(d.hostname) + '">' +
           '<div class="cc-dev-main"><span class="cc-dev-name">' + esc(d.name || d.hostname) + "</span>" +
           '<span class="cc-dev-ops">' +
+          '<button class="btn ghost small cc-dev-ren" data-host="' + esc(d.hostname) + '" title="改个名字，只在这台电脑上显示">重命名</button>' +
           '<button class="btn ghost small cc-dev-del" data-host="' + esc(d.hostname) + '" title="删除这台设备">删除</button>' +
           '<button class="btn primary small cc-dev-go" data-host="' + esc(d.hostname) + '">连接</button>' +
           "</span></div>" +
@@ -251,6 +263,19 @@ const CC = (() => {
             const pin = pinFor(host) || P2P.savedPin();
             if (pin) connectTo(host, pin);
             else renderPin(host);
+          });
+        });
+        body.querySelectorAll(".cc-dev-ren").forEach((b) => {
+          b.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const host = b.dataset.host;
+            const cur = (devices().find((x) => x.hostname === host) || {}).name || host;
+            const nv = prompt("给这台设备起个名字（只在这台电脑上显示）", cur);
+            if (nv == null) return;
+            const name = nv.trim();
+            if (!name) return;
+            renameDevice(host, name);
+            renderList();
           });
         });
         body.querySelectorAll(".cc-dev-del").forEach((b) => {
