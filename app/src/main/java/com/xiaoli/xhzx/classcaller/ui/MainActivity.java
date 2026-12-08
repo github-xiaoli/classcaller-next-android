@@ -74,6 +74,21 @@ public class MainActivity extends Activity {
     private TextView splashText;
     private TextView mainText;
     private SevenSegView mainSeven;
+
+    /** 学号区上叠加的绿色滚动消息（文本消息播 1 分钟）。 */
+    private TextView mainMsgMarquee;
+    /** 消息滚动到什么时候结束（毫秒时间戳）。0 表示当前没有滚动消息。 */
+    private long marqueeUntilMs = 0L;
+    /** 正在跑的滚动动画。 */
+    private android.animation.ObjectAnimator marqueeAnim;
+    /** 最后一次有新内容的时间（毫秒），用来判断 10 分钟没叫号。 */
+    private long lastDisplayAtMs = 0L;
+    /** 每 0.5 秒跑一次的 ticker。 */
+    private android.os.Handler uiTick;
+    /** 学号区当前显示的是不是空闲时钟。 */
+    private boolean showingIdleClock = false;
+    /** 正在滚动的消息标识（消息时间戳），避免重复启动动画。 */
+    private String marqueeKey = "";
     private TextView mainCallTime;
     private TextView mainOrg;
     private TextView mainBottom;
@@ -198,12 +213,16 @@ public class MainActivity extends Activity {
         splashText = (TextView) findViewById(R.id.splash_text);
         mainText = (TextView) findViewById(R.id.main_text);
         mainSeven = (SevenSegView) findViewById(R.id.main_seven);
+        mainMsgMarquee = (TextView) findViewById(R.id.main_msg_marquee);
         mainCallTime = (TextView) findViewById(R.id.main_call_time);
         mainOrg = (TextView) findViewById(R.id.main_org);
         mainBottom = (TextView) findViewById(R.id.main_bottom_line);
         netWarn = (TextView) findViewById(R.id.net_warn);
         secondaryTitle = (TextView) findViewById(R.id.secondary_title);
         secondaryContent = (FrameLayout) findViewById(R.id.secondary_content);
+
+        // 0.5 秒 ticker：冒号闪烁 + 10 分钟空闲时钟
+        startUiTicker();
 
         ((TextView) findViewById(R.id.main_settings_btn)).setOnClickListener(
                 new View.OnClickListener() {
@@ -651,6 +670,174 @@ public class MainActivity extends Activity {
         showScreen(name);
     }
 
+    // ===================== 学号区：绿色滚动消息 + 空闲时钟 =====================
+
+    /** 多久没叫号就显示当前时间（默认 10 分钟，配置项 idle_clock_sec）。 */
+    private long idleClockMs() {
+        int sec = 600;
+        try {
+            sec = com.xiaoli.xhzx.classcaller.core.Cfg.get(this).num("idle_clock_sec");
+        } catch (Throwable ignored) {
+        }
+        return (sec <= 0 ? 600 : sec) * 1000L;
+    }
+
+    /** 文本消息在学号区滚动多久（默认 1 分钟，配置项 msg_marquee_sec）。 */
+    private long msgMarqueeMs() {
+        int sec = 60;
+        try {
+            sec = com.xiaoli.xhzx.classcaller.core.Cfg.get(this).num("msg_marquee_sec");
+        } catch (Throwable ignored) {
+        }
+        return (sec <= 0 ? 60 : sec) * 1000L;
+    }
+
+    /** 文本消息：在学号区从右往左滚（绿色），到点自动让回学号。 */
+    private void showMsgMarquee(String text) {
+        if (mainMsgMarquee == null) {
+            return;
+        }
+        String t = text == null ? "" : text.trim();
+        if (t.length() == 0) {
+            hideMsgMarquee();
+            return;
+        }
+        marqueeUntilMs = System.currentTimeMillis() + msgMarqueeMs();
+        if (mainSeven != null) {
+            mainSeven.setVisibility(View.GONE);
+        }
+        mainMsgMarquee.setVisibility(View.VISIBLE);
+        mainMsgMarquee.setText(t);
+        startMarqueeAnim();
+    }
+
+    private void startMarqueeAnim() {
+        stopMarqueeAnim();
+        final TextView tv = mainMsgMarquee;
+        if (tv == null) {
+            return;
+        }
+        tv.post(new Runnable() {
+            @Override
+            public void run() {
+                if (tv.getWidth() == 0) {
+                    return;
+                }
+                float pw = getResources().getDisplayMetrics().widthPixels;
+                float tw = tv.getPaint().measureText(String.valueOf(tv.getText()));
+                float from = pw;
+                float to = -tw;
+                tv.setTranslationX(from);
+                // 约 0.55px/毫秒（≈550px/秒），最短 3 秒一轮
+                long dur = (long) Math.max(3000, (from - to) / 0.55f);
+                marqueeAnim = android.animation.ObjectAnimator.ofFloat(tv, "translationX", from, to);
+                marqueeAnim.setDuration(dur);
+                marqueeAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+                marqueeAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                marqueeAnim.start();
+            }
+        });
+    }
+
+    private void stopMarqueeAnim() {
+        if (marqueeAnim != null) {
+            try {
+                marqueeAnim.cancel();
+            } catch (Throwable ignored) {
+            }
+            marqueeAnim = null;
+        }
+    }
+
+    private void hideMsgMarquee() {
+        marqueeUntilMs = 0L;
+        marqueeKey = "";
+        stopMarqueeAnim();
+        if (mainMsgMarquee != null) {
+            mainMsgMarquee.setVisibility(View.GONE);
+            mainMsgMarquee.setTranslationX(0f);
+        }
+        if (mainSeven != null && mainSeven.getVisibility() != View.VISIBLE) {
+            mainSeven.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** 每 0.5 秒跑一次：冒号闪烁 + 判断要不要显示空闲时钟。 */
+    private void startUiTicker() {
+        if (uiTick != null) {
+            return;
+        }
+        uiTick = new android.os.Handler();
+        uiTick.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    tickHalfSecond();
+                } catch (Throwable ignored) {
+                }
+                if (uiTick != null) {
+                    uiTick.postDelayed(this, 500);
+                }
+            }
+        }, 500);
+    }
+
+    private void tickHalfSecond() {
+        if (screenMain == null || screenMain.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (marqueeUntilMs > 0L && System.currentTimeMillis() >= marqueeUntilMs) {
+            hideMsgMarquee();
+            refreshMain();
+            return;
+        }
+        boolean idle = lastDisplayAtMs > 0L
+                && (System.currentTimeMillis() - lastDisplayAtMs) >= idleClockMs()
+                && marqueeUntilMs == 0L
+                && speakingCallId <= 0;
+        if (idle) {
+            showIdleClock();
+        } else if (showingIdleClock) {
+            showingIdleClock = false;
+            refreshMain();
+        }
+    }
+
+    /** 学号区显示当前时间 MM:SS（红色数码管），冒号 0.5 秒亮 / 0.5 秒灭。 */
+    private void showIdleClock() {
+        if (mainSeven == null) {
+            return;
+        }
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        String hm = String.format(java.util.Locale.US, "%02d:%02d",
+                c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+        if (!showingIdleClock) {
+            showingIdleClock = true;
+            if (mainSeven.getVisibility() != View.VISIBLE) {
+                mainSeven.setVisibility(View.VISIBLE);
+            }
+        }
+        if (!hm.equals(mainSeven.getText())) {
+            mainSeven.setText(hm);
+        }
+        mainSeven.setColonOn((System.currentTimeMillis() / 500L) % 2L == 0L);
+    }
+
+    /** 把 yyyy-MM-dd HH:mm:ss 解析成毫秒；解析不了返回 0。 */
+    private long parseTs(String s) {
+        if (s == null || s.length() < 19) {
+            return 0L;
+        }
+        try {
+            java.text.SimpleDateFormat f =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+            java.util.Date d = f.parse(s.substring(0, 19));
+            return d == null ? 0L : d.getTime();
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+
     /** 主界面刷新：显示「最新的一条」——叫号语或文本消息，谁新显示谁。 */
     private void refreshMain() {
         if (screenMain == null || screenMain.getVisibility() != View.VISIBLE) {
@@ -687,7 +874,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 JSONObject msg = s.optJSONObject("last_message");
-                if (mainSeven != null && speakingCallId <= 0) {
+                if (mainSeven != null && speakingCallId <= 0
+                        && !showingIdleClock && marqueeUntilMs == 0L) {
                     // 数码管固定 3 位，不足补 0：15 → 015、7 → 007
                     // （正在播报时不动，交给开播回调 renderCall，避免两个来源抢写）
                     String shownNum = call == null ? "" : pad3(call.optString("number"));
@@ -715,6 +903,25 @@ public class MainActivity extends Activity {
                 }
                 String callTs = call == null ? "" : call.optString("ts");
                 String msgTs = msg == null ? "" : msg.optString("ts");
+
+                // 记录最后一次有新内容的时间
+                long callMs = parseTs(callTs);
+                long msgMs = parseTs(msgTs);
+                long newestMs = Math.max(callMs, msgMs);
+                if (newestMs > 0L) {
+                    lastDisplayAtMs = newestMs;
+                }
+                // 文本消息：学号区绿色滚动（按消息时间戳判断，刷新不会重复触发）
+                boolean msgFresh = msg != null && msgMs >= callMs
+                        && (System.currentTimeMillis() - msgMs) < msgMarqueeMs();
+                if (msgFresh) {
+                    if (!msgTs.equals(marqueeKey)) {
+                        marqueeKey = msgTs;
+                        showMsgMarquee(msg.optString("text", ""));
+                    }
+                } else if (marqueeUntilMs > 0L) {
+                    hideMsgMarquee();
+                }
 
                 if (call == null && msg == null) {
                     setMainText("等待叫号…", null);

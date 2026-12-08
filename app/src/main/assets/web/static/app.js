@@ -20,7 +20,17 @@
       setText("roster-count", s.roster_count);
       const dot = $("status-dot");
       if (dot) dot.className = "dot " + (s.lan_ips && s.lan_ips.length ? "ok" : "err");
-      state.teacher = s.teacher || state.teacher;
+      // 老师名称以「浏览器本地保存」为准：换一台叫号器连接时，名字不会跟着变
+      const savedTeacher = localStorage.getItem("cc_teacher");
+      if (savedTeacher !== null && savedTeacher !== "") {
+        state.teacher = savedTeacher;
+      } else {
+        state.teacher = s.teacher || state.teacher;
+      }
+      const teacherInput = $("teacher-name");
+      if (teacherInput && document.activeElement !== teacherInput) {
+        teacherInput.value = state.teacher || "";
+      }
       const chip = $("chip-name");
       // 和原版界面保持一致：本机就写「PIN」，校外写着「已连接」
       if (chip) chip.textContent = CC.state.remote ? "已连接" : "PIN";
@@ -190,12 +200,17 @@
   async function saveTeacher() {
     const name = ($("teacher-name").value || "").trim();
     state.teacher = name;
+    // 关键：先存浏览器本地，保证「切换连接的机器也不会丢」。
+    // 以前这一步写在 api() 之后，只要设备没连上就整个保存失败，名字根本没存下来。
+    try { localStorage.setItem("cc_teacher", name); } catch (e) { /* 隐私模式忽略 */ }
     try {
       await api("settings.set", { teacher: name });
-      localStorage.setItem("cc_teacher", name);
       toast("老师名称已保存：" + (name || "（空）"));
       loadStatus();
-    } catch (e) { toast("保存失败：" + e.message); }
+    } catch (e) {
+      // 设备没连上也照样把名字留在本浏览器里
+      toast("已保存在本机浏览器：" + (name || "（空）"));
+    }
   }
 
   function toggleFullscreen() {

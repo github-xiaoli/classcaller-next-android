@@ -73,6 +73,17 @@ public class SevenSegView extends View {
         invalidate();
     }
 
+    /** 冒号是否点亮（显示时间时用来做 0.5 秒一亮的闪烁）。 */
+    private boolean colonOn = true;
+
+    /** 设置冒号亮/灭。只有文本里含 ':' 时才有视觉效果。 */
+    public void setColonOn(boolean on) {
+        if (colonOn != on) {
+            colonOn = on;
+            invalidate();
+        }
+    }
+
     public void setText(String s) {
         String t = s == null ? "" : s.trim();
         if (!t.equals(text)) {
@@ -99,7 +110,9 @@ public class SevenSegView extends View {
         }
 
         int n = text.length();
-        float availW = vw * 0.94f;
+        // 右上角浮着「重启 / 设置」按钮，右边要留出 padding，否则最后一位会被挡住
+        int pr = getPaddingRight();
+        float availW = Math.max(1f, vw - pr) * 0.94f;
         float availH = vh * 0.94f;      // 留一点余量，别顶到边、也别压到上面的组织名/设置按钮
         // 高度受限 / 宽度受限，取小的那个
         float hByHeight = availH;
@@ -108,7 +121,7 @@ public class SevenSegView extends View {
         float cellW = h * CELL_W;
         float gap = h * GAP;
         float totalW = n * cellW + (n - 1) * gap;
-        float x0 = (vw - totalW) / 2f;
+        float x0 = (vw - pr - totalW) / 2f;
         float y0 = (vh - h) / 2f;
 
         onPaint.setStrokeWidth(h * STROKE);
@@ -119,6 +132,14 @@ public class SevenSegView extends View {
             float dx = x0 + i * (cellW + gap);
             if (c >= '0' && c <= '9') {
                 drawDigit(canvas, DIGITS[c - '0'], dx, y0, cellW, h);
+            } else if (c == ':') {
+                // 冒号：上下两个圆点。受 colonOn 控制，用来做「0.5 秒亮 / 0.5 秒灭」的闪烁。
+                if (colonOn) {
+                    float r = h * 0.075f;
+                    float cx = dx + cellW / 2f;
+                    canvas.drawCircle(cx, y0 + h * 0.33f, r, textPaint);
+                    canvas.drawCircle(cx, y0 + h * 0.67f, r, textPaint);
+                }
             } else if (c == '-') {
                 // 减号：只点亮中间那一段
                 drawSegment(canvas, 6, onPaint, dx, y0, cellW, h);

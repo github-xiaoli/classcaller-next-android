@@ -100,7 +100,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:paddingTop="34dp"
-                android:paddingBottom="6dp" />
+                android:paddingBottom="6dp"
+                android:paddingRight="150dp" />
+
+            <!-- 文本消息：在学号区从右往左滚动播放 1 分钟（绿色），1 分钟后自动让回学号 -->
+            <TextView
+                android:id="@+id/main_msg_marquee"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical|left"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textColor="#22C55E"
+                android:textSize="44sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <!-- 左上角：组织名称（网页上可以改） -->
             <TextView
