@@ -20,7 +20,17 @@
       setText("roster-count", s.roster_count);
       const dot = $("status-dot");
       if (dot) dot.className = "dot " + (s.lan_ips && s.lan_ips.length ? "ok" : "err");
-      state.teacher = s.teacher || state.teacher;
+      // 老师名称以「浏览器本地保存」为准：换一台叫号器连接时，名字不会跟着变
+      const savedTeacher = localStorage.getItem("cc_teacher");
+      if (savedTeacher !== null && savedTeacher !== "") {
+        state.teacher = savedTeacher;
+      } else {
+        state.teacher = s.teacher || state.teacher;
+      }
+      const teacherInput = $("teacher-name");
+      if (teacherInput && document.activeElement !== teacherInput) {
+        teacherInput.value = state.teacher || "";
+      }
       const chip = $("chip-name");
       // 和原版界面保持一致：本机就写「PIN」，校外写着「已连接」
       if (chip) chip.textContent = CC.state.remote ? "已连接" : "PIN";

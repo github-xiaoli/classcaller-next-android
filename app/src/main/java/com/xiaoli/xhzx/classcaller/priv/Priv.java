@@ -345,7 +345,12 @@ public final class Priv {
                 return null;
             }
             if (!latch.await(10, TimeUnit.SECONDS)) {
-                dhizukuError = "Dhizuku 用户服务连接超时";
+                // 典型场景：华为/荣耀 ROM 上 Dhizuku 的用户服务进程会崩
+                // （HwResources 在裸进程里取不到主题资源），表现为永远等不到连接。
+                // 这里直接给用户可执行的下一步，而不是一句技术黑话。
+                dhizukuError = "Dhizuku 的用户服务在这台设备上连不上（常见于华为/荣耀 ROM）。"
+                        + "解决办法：打开 Dhizuku →「激活（通过 Dhizuku）」→ 勾选「班级叫号器」→ 确认，"
+                        + "把设备所有者转给叫号器自己，之后提权就能正常用了。";
                 return null;
             }
             IBinder binder = got.get();

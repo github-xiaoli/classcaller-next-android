@@ -1,8 +1,8 @@
 {
-  "version": "0.2.27",
+  "version": "0.2.28",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.27/ClassCaller-Android-v0.2.27-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.28/ClassCaller-Android-v0.2.28-release.apk",
   "size": 0,
-  "notes": "修按钮文字不可见（主题色把白字染成蓝字）；清单补声明 Dhizuku 用户服务，修「提权不可用 / Dhizuku 服务没连上」。",
+  "notes": "学号区新增：10分钟未叫号显示当前时间(红色数码管MM:SS，冒号0.5秒闪烁)、文本消息绿色滚动播报1分钟(速度更快)、数字不再被右上角按钮遮挡；老师名称改为浏览器本地保存，切换设备不变。",
   "sha256": ""
 }

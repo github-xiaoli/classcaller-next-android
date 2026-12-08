@@ -40,6 +40,8 @@ public final class Cfg {
         d.put("volume_enabled", false);
         // 系统音量拉满后再叠加的增益（dB，0~20）；教室喇叭偏小时调大
         d.put("volume_boost_db", 12);
+        d.put("idle_clock_sec", 600);   // 多久没叫号就在学号区显示当前时间（秒），默认 10 分钟
+        d.put("msg_marquee_sec", 60);   // 文本消息在学号区滚动多久（秒），默认 1 分钟
         d.put("volume", 100);
         d.put("tts_engine", "auto");            // auto | edge | system
         d.put("tts_voice", "");                 // 系统 TTS 的发音人（"名/语言" 形式）
