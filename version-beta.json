@@ -1,8 +1,8 @@
 {
-  "version": "0.2.30",
+  "version": "0.2.31",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.30/ClassCaller-Android-v0.2.30-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.31/ClassCaller-Android-v0.2.31-release.apk",
   "size": 0,
-  "notes": "提权修复：Dhizuku 直连通道（binderWrapper 替换 DevicePolicyManager.mService）+ HiddenApiBypass 解除隐藏API限制，彻底绕开华为/荣耀ROM上崩溃的用户服务。实测华为 P9/EMUI9 上组织名写入成功。",
+  "notes": "修「撤销全部限制」静默失败：clear() 补上 Dhizuku 直连分支；新增远程命令 priv.clear 便于设备被限制住时解除。",
   "sha256": ""
 }

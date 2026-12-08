@@ -274,6 +274,11 @@ public final class Api {
             if (c.equals("priv.state") || c.equals("priv.apply")) {
                 return com.xiaoli.xhzx.classcaller.priv.Priv.stateJson(ctx);
             }
+            // 远程「撤销全部限制」：界面上那个按钮走的就是 Priv.clear，
+            // 这里补一个同样的入口，方便设备被限制住、界面点不动时远程解除。
+            if ("priv.clear".equals(c)) {
+                return com.xiaoli.xhzx.classcaller.priv.Priv.clear(ctx);
+            }
             throw new ApiError("没有这个命令：" + c, "unknown_command", 404);
         } catch (ApiError e) {
             throw e;

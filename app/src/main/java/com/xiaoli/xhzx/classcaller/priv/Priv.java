@@ -288,7 +288,26 @@ public final class Priv {
 
     public static JSONObject clear(Context ctx) {
         try {
+            // 自己就是设备所有者 → 直接在本进程解除
+            if (isSelfDeviceOwner(ctx)) {
+                return new JSONObject(Protect.clear(ctx));
+            }
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
+                // ① 直连通道（和 apply 同一条路），不走会崩的用户服务
+                if (DhizukuDpm.ready(ctx)) {
+                    try {
+                        return new JSONObject(Protect.clear(DhizukuDpm.dpCtx()));
+                    } catch (Throwable e) {
+                        Log.w(TAG, "直连解除失败，降级到用户服务", e);
+                        DhizukuDpm.reset();
+                    }
+                } else {
+                    try {
+                        Store.get(ctx).log("priv.direct", "解除时直连不可用：" + DhizukuDpm.error());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // ② 兜底：用户服务
                 String r = withService(ctx, new Call() {
                     @Override
                     public String run(CcUserService.Client c) {
