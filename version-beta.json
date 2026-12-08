@@ -1,8 +1,8 @@
 {
-  "version": "0.2.24",
+  "version": "0.2.25",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.24/ClassCaller-Android-v0.2.24-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.25/ClassCaller-Android-v0.2.25-release.apk",
   "size": 0,
-  "notes": "下载加硬性 30 秒时限：连接/DNS/握手卡住会换源而不是永远卡在进度 0；每一步都写日志。",
+  "notes": "下载时限修正：只对连接段设 20 秒硬时限，传输段不设总时限（慢镜像也能下完）；每步写日志。",
   "sha256": ""
 }

@@ -419,6 +419,38 @@ public final class Protect {
         boolean doRestrictions = opt.optBoolean("restrictions", true);
         // 「重启设备」是一个**独立动作**：不能顺手把全部限制再套一遍，
         // 所以要在解析完参数后立刻分出去。
+        // 把本 App 设成系统默认桌面。
+        // EMUI 会拦住 adb 的 set-home-activity（"not allowed to be home"），
+        // 但设备所有者的 addPersistentPreferredActivity 不受这个限制。
+        if (opt.optBoolean("setHome", false)) {
+            JSONObject o = new JSONObject();
+            try {
+                DevicePolicyManager d = dpm(ctx);
+                ComponentName a = d == null ? null : findAdmin(d);
+                if (d == null || a == null) {
+                    o.put("ok", false);
+                    o.put("error", "没有设备所有者权限");
+                } else {
+                    android.content.IntentFilter f =
+                            new android.content.IntentFilter(android.content.Intent.ACTION_MAIN);
+                    f.addCategory(android.content.Intent.CATEGORY_HOME);
+                    f.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+                    // ctx 是 Dhizuku 的进程，包名必须写死成我们自己的
+                    ComponentName home = new ComponentName("com.xiaoli.xhzx.classcaller",
+                            "com.xiaoli.xhzx.classcaller.ui.MainActivity");
+                    d.addPersistentPreferredActivity(a, f, home);
+                    o.put("ok", true);
+                    o.put("home", home.flattenToString());
+                }
+            } catch (Throwable e) {
+                try {
+                    o.put("ok", false);
+                    o.put("error", e.getClass().getSimpleName() + "：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return o.toString();
+        }
         if (opt.optBoolean("reboot", false)) {
             return reboot(ctx);
         }

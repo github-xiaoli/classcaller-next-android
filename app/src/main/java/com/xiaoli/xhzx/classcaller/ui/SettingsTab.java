@@ -235,9 +235,24 @@ public class SettingsTab {
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        if (a instanceof MainActivity) {
-                            ((MainActivity) a).openHomeSettings();
+                        // 先用设备所有者强制设为默认桌面（EMUI 拦得住 adb，拦不住 DO）
+                        JSONObject hp = new JSONObject();
+                        try {
+                            hp.put("setHome", true);
+                        } catch (Exception ignored) {
                         }
+                        fireUpdate("priv.apply", hp, new ApiTask.Ok() {
+                            @Override
+                            public void on(JSONObject hd) {
+                                boolean ok = hd != null && hd.optBoolean("ok", false);
+                                if (ok) {
+                                    toastOn(a, "已设为本机默认桌面");
+                                } else if (a instanceof MainActivity) {
+                                    toastOn(a, "没有设备所有者权限，改为打开系统桌面设置");
+                                    ((MainActivity) a).openHomeSettings();
+                                }
+                            }
+                        });
                     }
                 });
         ((Button) root.findViewById(R.id.priv_org_save)).setOnClickListener(
@@ -761,6 +776,13 @@ public class SettingsTab {
     /** 跑一条需要结果的命令（ApiTask.fire 的第 4 个参数是提示文案，不是回调）。 */
     private void fireUpdate(String cmd, JSONObject payload, ApiTask.Ok ok) {
         ApiTask.run(a, cmd, payload, ok, null);
+    }
+
+    private static void toastOn(android.content.Context c, String m) {
+        try {
+            android.widget.Toast.makeText(c, m, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 软件更新：策略单选、内测开关、检查、安装。 */
