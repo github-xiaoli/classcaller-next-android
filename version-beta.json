@@ -1,8 +1,8 @@
 {
-  "version": "0.2.28",
+  "version": "0.2.29",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.28/ClassCaller-Android-v0.2.28-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.29/ClassCaller-Android-v0.2.29-release.apk",
   "size": 0,
-  "notes": "学号区新增：10分钟未叫号显示当前时间(红色数码管MM:SS，冒号0.5秒闪烁)、文本消息绿色滚动播报1分钟(速度更快)、数字不再被右上角按钮遮挡；老师名称改为浏览器本地保存，切换设备不变。",
+  "notes": "新增 Dhizuku 直连通道（binderWrapper 替换 DevicePolicyManager.mService），不再依赖会崩溃的用户服务，华为/荣耀机也能提权；提权失败时给出可操作指引。",
   "sha256": ""
 }
