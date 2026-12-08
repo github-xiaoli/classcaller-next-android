@@ -1027,9 +1027,11 @@ public final class Api {
     /**
      * 下载更新包到私有目录。
      *
-     * <p>每个镜像都有**硬性总时限**：OkHttp 的 connect/read 超时管不住 DNS 解析和
-     * TLS 握手前的等待，一旦卡住就会表现为「一直是 downloading、进度 0、没有日志」。
-     * 所以这里用 Future.get(deadline) 把「连接 + 收流」整体掐断，超时就换下一个源。
+     * <p>分两段处理，这是关键：
+     * 「连接段」（DNS/TLS/等响应头）只给 20 秒硬时限 —— OkHttp 的 connect/readTimeout
+     * 管不住 DNS 与握手前的等待，卡住就会「进度恒 0 且无日志」；
+     * 「传输段」**不设总时限** —— 国内镜像常常很慢（15 MB 要一两分钟），
+     * 给总时限会误杀能下完的源，改靠每次 read 的 20 秒超时发现真断流。
      */
     private JSONObject updateDownload(JSONObject p) throws Exception {
         JSONObject out = new JSONObject();
@@ -1073,19 +1075,10 @@ public final class Api {
         dlTotal = 0L;
 
         String lastErr = "";
-        for (final String cand : candidates) {
-            java.util.concurrent.ExecutorService one =
-                    java.util.concurrent.Executors.newSingleThreadExecutor();
-            final java.io.File target = tmp;
+        for (String cand : candidates) {
             log("update", "尝试下载源：" + hostOf(cand));
-            java.util.concurrent.Future<Long> fut = one.submit(new java.util.concurrent.Callable<Long>() {
-                @Override
-                public Long call() throws Exception {
-                    return fetchTo(cand, target);
-                }
-            });
             try {
-                long total = fut.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                long total = fetchTo(cand, tmp);
                 if (total >= 4096) {
                     String want = p.optString("sha256", "");
                     if (want.length() == 0) {
@@ -1119,17 +1112,9 @@ public final class Api {
                     return out;
                 }
                 lastErr = "内容太小（" + total + " 字节）";
-            } catch (java.util.concurrent.TimeoutException te) {
-                lastErr = "30 秒无进展（连接或握手卡住）";
-                try {
-                    fut.cancel(true);
-                } catch (Throwable ignored) {
-                }
             } catch (Throwable e) {
                 Throwable c2 = (e.getCause() != null) ? e.getCause() : e;
                 lastErr = c2.getClass().getSimpleName() + " " + c2.getMessage();
-            } finally {
-                one.shutdownNow();
             }
             log("update", "源不可用：" + hostOf(cand) + " → " + lastErr);
             try {
@@ -1156,17 +1141,40 @@ public final class Api {
         }
     }
 
-    /** 单个源：连接 → 收到响应头后先报一次大小 → 收流写文件。返回收到的字节数。 */
-    private long fetchTo(String cand, java.io.File tmp) throws Exception {
-        okhttp3.OkHttpClient cl = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
+    /** 单个源：连接段 20 秒硬时限，之后收流写文件（不设总时限）。返回收到的字节数。 */
+    private long fetchTo(final String cand, java.io.File tmp) throws Exception {
+        final okhttp3.Call call = com.xiaoli.xhzx.classcaller.core.Tls.client(ctx)
                 .newBuilder()
                 .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .build();
-        okhttp3.Call call = cl.newCall(new okhttp3.Request.Builder().url(cand)
-                .addHeader("User-Agent", "ClassCallerAndroid")
-                .build());
-        okhttp3.Response r = call.execute();
+                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+                .newCall(new okhttp3.Request.Builder().url(cand)
+                        .addHeader("User-Agent", "ClassCallerAndroid")
+                        .build());
+        java.util.concurrent.ExecutorService one =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        okhttp3.Response r;
+        try {
+            java.util.concurrent.Future<okhttp3.Response> fut =
+                    one.submit(new java.util.concurrent.Callable<okhttp3.Response>() {
+                        @Override
+                        public okhttp3.Response call() throws Exception {
+                            return call.execute();
+                        }
+                    });
+            try {
+                r = fut.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException te) {
+                try {
+                    fut.cancel(true);
+                    call.cancel();
+                } catch (Throwable ignored) {
+                }
+                throw new java.io.IOException("20 秒内没连上");
+            }
+        } finally {
+            one.shutdownNow();
+        }
         try {
             if (!r.isSuccessful() || r.body() == null) {
                 throw new java.io.IOException("HTTP " + r.code());
