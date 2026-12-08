@@ -487,3 +487,136 @@ document.addEventListener("click", async (ev) => {
     } catch (e) { /* 忽略 */ }
   });
 })();
+
+/* ---- cc-ui-extras：空闲显示时间 / 消息滚动播报 / 老师名存 cookie ---- */
+(() => {
+  const DISP = document.getElementById("num-display");
+  if (!DISP) return;
+
+  /* 绿色滚动样式只注入一次 */
+  if (!document.getElementById("cc-extra-style")) {
+    const st = document.createElement("style");
+    st.id = "cc-extra-style";
+    st.textContent = `
+      #num-display.cc-msg {
+        color: #12b34a !important;
+        font-family: inherit;
+        font-size: 34px !important;
+        line-height: 1.2 !important;
+        white-space: nowrap;
+        overflow: hidden;
+        display: block !important;
+        letter-spacing: 2px;
+        animation: cc-marquee 14s linear infinite;
+      }
+      @keyframes cc-marquee {
+        0%   { transform: translateX(100%); }
+        100% { transform: translateX(-100%); }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  // ===================== 1) 10 分钟没叫号 → 显示当前时间 MM:SS =====================
+  const IDLE_MS = 10 * 60 * 1000;
+  let lastNumberAt = Date.now();
+  let msgUntil = 0;
+  let clockOn = false;
+
+  /* 监听原有渲染：任何一次「学号」变化都刷新空闲计时 */
+  const obs = new MutationObserver(() => {
+    if (clockOn) return;              // 时间是我们自己写的，忽略
+    if (DISP.classList.contains("cc-msg")) return;  // 消息滚动中
+    const txt = (DISP.textContent || "").trim();
+    if (/^\d+$/.test(txt)) {          // 只在真正的学号上重置
+      lastNumberAt = Date.now();
+      msgUntil = 0;
+    }
+  });
+  obs.observe(DISP, { childList: true, characterData: true, subtree: true });
+
+  function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+
+  function renderClock(showColon) {
+    const d = new Date();
+    const mm = pad2(d.getMinutes());
+    const ss = pad2(d.getSeconds());
+    clockOn = true;
+    DISP.textContent = showColon ? mm + ":" + ss : mm + " " + ss;
+  }
+
+  // 冒号 0.5 秒亮 / 灭
+  let colonVisible = true;
+  setInterval(() => { colonVisible = !colonVisible; }, 500);
+
+  // 每秒刷新：空闲够久就上时间，否则恢复原有学号（由原逻辑重绘）
+  setInterval(() => {
+    const now = Date.now();
+    if (msgUntil && now < msgUntil) return;        // 消息滚动中，别抢
+    if (msgUntil && now >= msgUntil) {             // 滚动结束 → 交还学号区
+      msgUntil = 0;
+      DISP.classList.remove("cc-msg");
+      clockOn = false;
+      lastNumberAt = now;
+      if (window.CC && CC.refresh) { try { CC.refresh(); } catch (e) {} }
+      return;
+    }
+    if (now - lastNumberAt >= IDLE_MS) {
+      renderClock(colonVisible);
+    } else if (clockOn) {
+      clockOn = false;                             // 有新叫号了，交还原逻辑
+    }
+  }, 500);
+
+  // ===================== 2) 文本消息：学号区滚动 1 分钟（绿色），语音只播一次 =====================
+  document.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (!t || t.id !== "btn-send-msg") return;
+    const inp = document.getElementById("msg-text");
+    const text = inp ? (inp.value || "").trim() : "";
+    if (!text) return;
+    // 立刻接管学号区（语音由设备端播报一次，这里不重复）
+    clockOn = false;
+    DISP.classList.add("cc-msg");
+    DISP.textContent = text;
+    msgUntil = Date.now() + 60 * 1000;
+  }, true);
+
+  // ===================== 3) 老师名称存浏览器 cookie（换机器不会变） =====================
+  function getCookie(k) {
+    const m = document.cookie.match(new RegExp("(?:^|; )" + k + "=([^;]*)"));
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+  function setCookie(k, v) {
+    // 400 天，全站可见
+    document.cookie = k + "=" + encodeURIComponent(v) + "; path=/; max-age=" + (400 * 24 * 3600) + "; SameSite=Lax";
+  }
+
+  function teacherInputs() {
+    return Array.from(document.querySelectorAll('input[placeholder="老师姓名"], input[placeholder*="老师"]'));
+  }
+
+  function fillTeacher() {
+    const v = getCookie("cc_teacher");
+    if (!v) return;
+    teacherInputs().forEach((el) => { if (!el.value) el.value = v; });
+  }
+
+  // 输入即存（防丢失），点「保存」也存
+  document.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (t && t.tagName === "INPUT" && /老师/.test(t.placeholder || "")) {
+      setCookie("cc_teacher", t.value || "");
+    }
+  }, true);
+  document.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (!t || t.tagName !== "BUTTON") return;
+    if ((t.textContent || "").trim() !== "保存") return;
+    teacherInputs().forEach((el) => setCookie("cc_teacher", el.value || ""));
+  }, true);
+
+  setInterval(fillTeacher, 1500);
+  document.addEventListener("DOMContentLoaded", fillTeacher);
+  fillTeacher();
+})();

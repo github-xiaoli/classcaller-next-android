@@ -38,6 +38,8 @@ public final class Cfg {
         d.put("prompt_sound", "beep");          // beep | none | custom
         d.put("sound_file", "");                // 自定义提示音（App 私有目录里的文件名）
         d.put("volume_enabled", false);
+        // 系统音量拉满后再叠加的增益（dB，0~20）；教室喇叭偏小时调大
+        d.put("volume_boost_db", 12);
         d.put("volume", 100);
         d.put("tts_engine", "auto");            // auto | edge | system
         d.put("tts_voice", "");                 // 系统 TTS 的发音人（"名/语言" 形式）

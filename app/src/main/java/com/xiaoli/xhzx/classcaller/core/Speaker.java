@@ -45,6 +45,8 @@ public final class Speaker {
 
     private ToneGenerator tone;
     private MediaPlayer player;
+    /** 系统音量已到顶时再叠加的增益（LoudnessEnhancer，最多约 +20dB）。 */
+    private android.media.audiofx.LoudnessEnhancer loudness;
     /** 对讲中：对讲时先不播报，防止声音回环。 */
     private volatile boolean talking = false;
 
@@ -448,6 +450,8 @@ public final class Speaker {
                 }
             });
             player.prepare();
+            // 系统音量到顶也不够响时，在音频会话上叠加增益（+N dB）
+            attachLoudness();
             player.start();
             done.await(60, TimeUnit.SECONDS);
             return true;
@@ -459,7 +463,50 @@ public final class Speaker {
         }
     }
 
+    /**
+     * 给当前播放会话叠加增益。
+     *
+     * <p>为什么需要：安卓的 STREAM_MUSIC 拉到 100% 后就没有余量了，
+     * 教室里喇叭偏小时依然不够响。{@link android.media.audiofx.LoudnessEnhancer}
+     * 可以在会话级再加最多约 +20dB，属于系统官方能力，不需要 root。
+     */
+    private void attachLoudness() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 19) {
+                return;
+            }
+            int db = 12;
+            try {
+                db = Cfg.get(ctx).num("volume_boost_db", 12);
+            } catch (Throwable ignored) {
+            }
+            if (db <= 0) {
+                return;
+            }
+            if (db > 20) {
+                db = 20;
+            }
+            int sessionId = player.getAudioSessionId();
+            if (sessionId == 0) {
+                return;
+            }
+            loudness = new android.media.audiofx.LoudnessEnhancer(sessionId);
+            loudness.setEnabled(true);
+            loudness.setTargetGain(db * 100);   // 单位是 mB（毫贝），1200mB ≈ +12dB
+        } catch (Throwable e) {
+            Log.w(TAG, "音量增益不可用", e);
+        }
+    }
+
     private void releasePlayer() {
+        if (loudness != null) {
+            try {
+                loudness.setEnabled(false);
+                loudness.release();
+            } catch (Throwable ignored) {
+            }
+            loudness = null;
+        }
         if (player != null) {
             try {
                 player.stop();
