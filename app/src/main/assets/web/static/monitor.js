@@ -1,6 +1,6 @@
 /* 班级监控：看摄像头 + 听声音 + 对讲
  * 本机/局域网（HTTP）→ 轮询 JPEG 快照；
- * 校外（P2P）→ 摄像头/麦克风在「连接时声明」成媒体轨道，对讲走手机上行音频轨。
+ * 校外（P2P）→ 摄像头/麦克风在「连接时声明」成媒体轨道，对讲走老师这边的浏览器上行音频轨。
  */
 (() => {
   const { $, api, toast, state } = CC;
@@ -39,7 +39,7 @@
       $("cam-fps").value = String(pref.fps || d.fps || 15);
       if (!sel.value) sel.value = String(d.index || 0);
       if (state.remote) {
-        $("talk-status").textContent = "对讲：手机说话 → 设备音箱出声，电脑端会出现红色提示条。";
+        $("talk-status").textContent = "对讲：老师这边的浏览器说话 → 设备音箱出声，叫号器会出现红色提示条。";
       }
     } catch (e) { toast("读不到摄像头列表：" + e.message); }
   }
@@ -121,7 +121,7 @@
       } catch (e) { toast("连不上设备，只能看本机画面：" + e.message); }
     }
     // 画面两种模式都靠「快照轮询」：
-    //   本机 → 走 /api/rpc（还是这台手机的摄像头）
+    //   本机 → 走 /api/rpc（还是这台老师这边的浏览器的摄像头）
     //   远端 → 走 P2P 数据通道
     // 之前本机模式这里直接 return 了，导致「开始查看」点了没反应。
     startHttp();
@@ -145,7 +145,7 @@
   }
 
   /* ------------------------------------------------------------------ 声音 */
-  /* 让手机开麦。手机端的麦克风**默认是关的**（不然会自己回环），
+  /* 让老师这边的浏览器开麦。老师这边的浏览器端的麦克风**默认是关的**（不然会自己回环），
    * 所以只有用户点了「听声音 / 开始对讲」才请求打开。 */
   async function requestMic(on) {
     try {
@@ -159,7 +159,7 @@
 
   /* cc-listen-fix-v2：只开声音时也要能播出来（音轨异步到达，需要轮询挂载） */
   async function listen() {
-    if (!state.remote) { toast("「听声音」要在手机/校外浏览器上用"); return; }
+    if (!state.remote) { toast("「听声音」要在老师这边的浏览器/校外浏览器上用"); return; }
     if (!(await requestMic(true))) return;
     const v = $("cam");
     if (!v.srcObject) attachRemote();
@@ -195,7 +195,7 @@
   }
 
   async function startTalk() {
-    if (!state.remote) { toast("对讲要在手机/校外浏览器上用"); return; }
+    if (!state.remote) { toast("对讲要在老师这边的浏览器/校外浏览器上用"); return; }
     try {
       await requestMic(true);
       await P2P.startTalk();

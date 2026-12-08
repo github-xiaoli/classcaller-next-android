@@ -1,8 +1,8 @@
 {
-  "version": "0.2.25",
+  "version": "0.2.26",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.25/ClassCaller-Android-v0.2.25-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.26/ClassCaller-Android-v0.2.26-release.apk",
   "size": 0,
-  "notes": "下载时限修正：只对连接段设 20 秒硬时限，传输段不设总时限（慢镜像也能下完）；每步写日志。",
+  "notes": "播报音量叠加增益(+12dB，可配)、设备所有者强制设默认桌面、下载时限只作用于连接段；网页端空闲显示时间/消息滚动/cookie老师名/设备重命名。",
   "sha256": ""
 }

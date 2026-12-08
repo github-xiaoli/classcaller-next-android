@@ -143,13 +143,13 @@
     const btn = $("btn-send-msg");
     const text = (box.value || "").trim();
     if (!text) { toast("请输入消息内容"); return; }
-    // 先清空再发：手机上 RPC 偶尔回得慢，等回复再清会有「发了但框里还留着」的错觉，
+    // 先清空再发：老师这边的浏览器上 RPC 偶尔回得慢，等回复再清会有「发了但框里还留着」的错觉，
     // 用户再点一次就报错。失败了再把内容放回去。
     box.value = "";
     if (btn) btn.disabled = true;
     try {
       await api("message.send", { text: text, teacher: state.teacher });
-      toast("消息已发送，电脑端将语音读出");
+      toast("消息已发送，叫号器将语音读出");
     } catch (e) {
       box.value = text;
       toast("发送失败：" + e.message);

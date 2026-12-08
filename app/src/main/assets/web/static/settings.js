@@ -121,13 +121,13 @@
     if ($("net-remote-url")) {
       const ru = cfg.remote_url || "";
       $("net-remote-url").innerHTML = ru
-        ? '<a href="' + esc(ru) + '" target="_blank">' + esc(ru) + "</a>（手机打开它，输连接码 + PIN）"
+        ? '<a href="' + esc(ru) + '" target="_blank">' + esc(ru) + "</a>（老师这边的浏览器打开它，输连接码 + PIN）"
         : "未设置";
     }
     try {
       const ps = await api("p2p.status");
       $("p2p-state").textContent = ps.enabled
-        ? "P2P " + (ps.connected ? "在线" : (ps.error ? "启动失败：" + ps.error : "等待手机接入"))
+        ? "P2P " + (ps.connected ? "在线" : (ps.error ? "启动失败：" + ps.error : "等待老师这边的浏览器接入"))
         : "P2P 未启用";
       $("btn-p2p-toggle").textContent = ps.enabled ? "停止 P2P" : "启动 P2P";
       $("btn-p2p-toggle").dataset.on = ps.enabled ? "1" : "";
@@ -188,7 +188,7 @@
     }
     if ($("btn-regen-pin")) {
       $("btn-regen-pin").addEventListener("click", async () => {
-        if (!confirm("重新生成后，已经登录的手机需要重新输 PIN，继续吗？")) return;
+        if (!confirm("重新生成后，已经登录的老师这边的浏览器需要重新输 PIN，继续吗？")) return;
         try {
           const d = await api("pin.regen");
           $("net-pin").textContent = d.pin;

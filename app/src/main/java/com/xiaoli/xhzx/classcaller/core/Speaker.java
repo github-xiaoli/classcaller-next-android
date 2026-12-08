@@ -477,7 +477,7 @@ public final class Speaker {
             }
             int db = 12;
             try {
-                db = Cfg.get(ctx).num("volume_boost_db", 12);
+                db = Cfg.get(ctx).num("volume_boost_db");
             } catch (Throwable ignored) {
             }
             if (db <= 0) {

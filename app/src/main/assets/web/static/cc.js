@@ -7,7 +7,7 @@
  * 页面代码不需要关心走哪条路，所以叫号、名册、文件、远控的逻辑只写一遍。
  */
 const CC = (() => {
-  const LS_DEVICES = "cc_devices";   // 手机记住连过的设备
+  const LS_DEVICES = "cc_devices";   // 老师这边的浏览器记住连过的设备
   const SS_CHOSEN = "cc_device_ok";  // 本次浏览已经选过设备
 
   const state = {
@@ -51,7 +51,18 @@ const CC = (() => {
     return sessionPromise;
   }
 
-  function devices() {
+  function renameDevice(host, name) {
+  try {
+    const list = JSON.parse(localStorage.getItem(LS_DEVICES) || "[]");
+    const arr = Array.isArray(list) ? list : [];
+    for (const d of arr) {
+      if (d && d.hostname === host) d.name = name;
+    }
+    localStorage.setItem(LS_DEVICES, JSON.stringify(arr));
+  } catch (e) { /* 忽略 */ }
+}
+
+function devices() {
     try {
       const list = JSON.parse(localStorage.getItem(LS_DEVICES) || "[]");
       return Array.isArray(list) ? list.filter((d) => d && d.hostname) : [];
@@ -232,6 +243,7 @@ const CC = (() => {
           '<div class="cc-dev-row" data-host="' + esc(d.hostname) + '">' +
           '<div class="cc-dev-main"><span class="cc-dev-name">' + esc(d.name || d.hostname) + "</span>" +
           '<span class="cc-dev-ops">' +
+          '<button class="btn ghost small cc-dev-ren" data-host="' + esc(d.hostname) + '" title="改个名字，只在这台叫号器上显示">重命名</button>' +
           '<button class="btn ghost small cc-dev-del" data-host="' + esc(d.hostname) + '" title="删除这台设备">删除</button>' +
           '<button class="btn primary small cc-dev-go" data-host="' + esc(d.hostname) + '">连接</button>' +
           "</span></div>" +
@@ -243,7 +255,7 @@ const CC = (() => {
           (known.length ? rows : '<p class="hint">还没有添加过设备，点右上角「＋ 添加设备」，'
             + "填设备的主机名和 PIN 就行。</p>") +
           '<p class="hint cc-dlg-msg" style="min-height:20px;margin-top:10px"></p>' +
-          '<p class="hint">主机名和 PIN 在设备的「设置 → 内网服务」里；画面和文件只在手机与那台电脑之间直连。</p>';
+          '<p class="hint">主机名和 PIN 在设备的「设置 → 内网服务」里；画面和文件只在老师这边的浏览器与叫号器之间直连。</p>';
 
         body.querySelectorAll(".cc-dev-go").forEach((b) => {
           b.addEventListener("click", () => {
@@ -253,11 +265,24 @@ const CC = (() => {
             else renderPin(host);
           });
         });
+        body.querySelectorAll(".cc-dev-ren").forEach((b) => {
+          b.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const host = b.dataset.host;
+            const cur = (devices().find((x) => x.hostname === host) || {}).name || host;
+            const nv = prompt("给这台设备起个名字（只在这台叫号器上显示）", cur);
+            if (nv == null) return;
+            const name = nv.trim();
+            if (!name) return;
+            renameDevice(host, name);
+            renderList();
+          });
+        });
         body.querySelectorAll(".cc-dev-del").forEach((b) => {
           b.addEventListener("click", (ev) => {
             ev.stopPropagation();
             const host = b.dataset.host;
-            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台手机不再记住它，设备和云端登记不受影响）")) return;
+            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台老师这边的浏览器不再记住它，设备和云端登记不受影响）")) return;
             forgetDevice(host);
             try { localStorage.removeItem("cc_pin_" + host); } catch (e) { /* 忽略 */ }
             renderList();
@@ -529,7 +554,7 @@ const CC = (() => {
   /* -------------------------------------------------------------------- 杂项 */
   function fmtCount(n) { return (n || 0).toLocaleString("zh-CN"); }
 
-  /** 云端还没登记这台电脑 → 顶部固定警告条（图省事，所有页面都能看到） */
+  /** 云端还没登记这台浏览器 → 顶部固定警告条（图省事，所有页面都能看到） */
   function deviceWarning(registered) {
     const exists = document.getElementById("cc-dev-warn");
     if (registered) {
@@ -543,7 +568,7 @@ const CC = (() => {
       + "border-bottom:1px solid #f2d3d3;color:#b3261e;font:13px/1.5 'Microsoft YaHei',system-ui;"
       + "padding:8px 12px;display:flex;gap:10px;align-items:center;justify-content:center;"
       + "box-shadow:0 2px 8px rgba(20,40,90,.12)";
-    bar.innerHTML = '<span>⚠️ 服务器上还没有这台电脑的设备记录，校外手机暂时连不上。</span>'
+    bar.innerHTML = '<span>⚠️ 服务器上还没有这台浏览器的设备记录，校外老师这边的浏览器暂时连不上。</span>'
       + '<button id="cc-dev-warn-go" class="btn danger small">去设备管理</button>'
       + '<button id="cc-dev-warn-x" class="btn ghost small">知道了</button>';
     document.body.appendChild(bar);

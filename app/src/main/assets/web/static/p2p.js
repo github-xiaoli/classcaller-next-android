@@ -1,6 +1,6 @@
 /* P2P 直连传输层（远端页面用）—— 按「主机名 + PIN」连接
  *
- * 设备是 WebRTC 主机；这个文件让手机通过信令找到它，然后：
+ * 设备是 WebRTC 主机；这个文件让老师这边的浏览器通过信令找到它，然后：
  *   - 屏幕画面 → 媒体轨道（<video>，再由页面画到 canvas）
  *   - 所有命令   → 数据通道，格式与 /api/rpc 完全一致
  *   - 文件传输   → 数据通道按块读写
@@ -114,7 +114,7 @@ const P2P = (() => {
       const sub = document.getElementById("cc-conn-sub");
       if (sub) {
         sub.innerHTML = "打洞没有成功：可能是运营商/路由器限制。<br>"
-          + "建议：① 手机改用热点或换网络；② 同一 WiFi 下直接开 "
+          + "建议：① 老师这边的浏览器改用热点或换网络；② 同一 WiFi 下直接开 "
           + "<b>http://192.168.1.19:8848/</b>（更快更稳）";
         sub.style.color = "#b3261e";
       }
@@ -275,7 +275,7 @@ const P2P = (() => {
         // id 后缀告诉主机这次要什么：_c=摄像头+麦克风，_s=屏幕
         const sid = selfId + (S.mode === "camera" ? "_c" : "_s");
         const url = signalWs() + "?role=viewer&id=" + sid + "&room=" + encodeURIComponent(S.hostname)
-          + "&name=" + encodeURIComponent("手机");
+          + "&name=" + encodeURIComponent("老师这边的浏览器");
         let ws;
         try { ws = new WebSocket(url); } catch (e) { reject(e); return; }
         S.ws = ws;
@@ -365,7 +365,7 @@ const P2P = (() => {
         if (S.dc && S.dc.readyState === "open") { clearInterval(tick); resolve(); }
         else if (Date.now() - started > (timeout || 20000)) {
           clearInterval(tick);
-          reject(new Error(S.lastError || "P2P 通道没有建立（网络打洞失败，换手机热点再试）"));
+          reject(new Error(S.lastError || "P2P 通道没有建立（网络打洞失败，换老师这边的浏览器热点再试）"));
         }
       }, 100);
     });
@@ -484,7 +484,7 @@ const P2P = (() => {
 
   let talkTracks = [];
 
-  /** 对讲：把手机麦克风作为音频轨推给设备，由电脑喇叭放出来。 */
+  /** 对讲：把老师这边的浏览器麦克风作为音频轨推给设备，由叫号器喇叭放出来。 */
   async function startTalk() {
     if (!S.pc) throw new Error("还没连上设备");
     if (talkTracks.length) return true;
