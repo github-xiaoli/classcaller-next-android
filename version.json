@@ -1,8 +1,8 @@
 {
-  "version": "0.2.31",
+  "version": "0.2.32",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.31/ClassCaller-Android-v0.2.31-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.32/ClassCaller-Android-v0.2.32-release.apk",
   "size": 0,
-  "notes": "修「撤销全部限制」静默失败：clear() 补上 Dhizuku 直连分支；新增远程命令 priv.clear 便于设备被限制住时解除。",
+  "notes": "显示空闲时钟时，下方文字自动回到「等待叫号…」；撤销全部限制走直连通道（修静默失败）；新增远程 priv.clear。",
   "sha256": ""
 }

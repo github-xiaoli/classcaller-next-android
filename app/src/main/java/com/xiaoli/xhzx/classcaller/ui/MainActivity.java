@@ -816,6 +816,8 @@ public class MainActivity extends Activity {
             if (mainSeven.getVisibility() != View.VISIBLE) {
                 mainSeven.setVisibility(View.VISIBLE);
             }
+            // 显示时钟时，下面那行字也回到「首次打开」的状态
+            setMainText("等待叫号…", null);
         }
         if (!hm.equals(mainSeven.getText())) {
             mainSeven.setText(hm);
