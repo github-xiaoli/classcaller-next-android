@@ -419,6 +419,18 @@ public final class Protect {
         boolean doRestrictions = opt.optBoolean("restrictions", true);
         // 「重启设备」是一个**独立动作**：不能顺手把全部限制再套一遍，
         // 所以要在解析完参数后立刻分出去。
+        // 无副作用的探针：只用来确认「Dhizuku 用户服务能不能绑上」，不改任何策略
+        if (opt.optBoolean("ping", false)) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("ok", true);
+                o.put("pong", true);
+                o.put("sdk", android.os.Build.VERSION.SDK_INT);
+            } catch (Exception ignored) {
+            }
+            return o.toString();
+        }
+
         // 把本 App 设成系统默认桌面。
         // EMUI 会拦住 adb 的 set-home-activity（"not allowed to be home"），
         // 但设备所有者的 addPersistentPreferredActivity 不受这个限制。

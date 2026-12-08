@@ -134,7 +134,31 @@ public final class Priv {
         }
     }
 
+    /** 本 App 自己是不是设备所有者（用 adb set-device-owner 设过就是 true）。 */
+    public static boolean isSelfDeviceOwner(Context ctx) {
+        try {
+            android.app.admin.DevicePolicyManager d =
+                    (android.app.admin.DevicePolicyManager) ctx.getSystemService(
+                            Context.DEVICE_POLICY_SERVICE);
+            return d != null && d.isDeviceOwnerApp(ctx.getPackageName());
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     public static JSONObject apply(Context ctx, JSONObject options) {
+        // 自己就是设备所有者 → 直接在本进程干，不需要 Dhizuku 的用户服务
+        if (isSelfDeviceOwner(ctx)) {
+            try {
+                String r = Protect.apply(ctx, options == null ? "{}" : options.toString());
+                JSONObject out = new JSONObject(r);
+                logFailures(ctx, out);
+                return out;
+            } catch (Throwable e) {
+                Log.w(TAG, "本进程 apply 失败", e);
+                return fallback(String.valueOf(e.getMessage()));
+            }
+        }
         final String opt = options == null ? "{}" : options.toString();
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
@@ -145,7 +169,8 @@ public final class Priv {
                     }
                 });
                 if (r == null) {
-                    return fallback("Dhizuku 服务没连上");
+                    Store.get(ctx).log("priv.fail", "Dhizuku 服务没连上：" + dhizukuError);
+                    return fallback("Dhizuku 服务没连上：" + dhizukuError);
                 }
                 JSONObject out = new JSONObject(r);
                 logFailures(ctx, out);
@@ -173,6 +198,24 @@ public final class Priv {
      */
     public static JSONObject installApk(Context ctx, String path, final boolean restoreBlock) {
         final java.io.File apk = new java.io.File(path == null ? "" : path);
+        if (isSelfDeviceOwner(ctx)) {
+            android.os.ParcelFileDescriptor pfd = null;
+            try {
+                pfd = android.os.ParcelFileDescriptor.open(apk,
+                        android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                return new JSONObject(Protect.installApk(ctx, pfd, restoreBlock));
+            } catch (Throwable e) {
+                Log.w(TAG, "本进程安装失败", e);
+                return fallback(String.valueOf(e.getMessage()));
+            } finally {
+                try {
+                    if (pfd != null) {
+                        pfd.close();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
                 String r = withService(ctx, new Call() {
@@ -182,7 +225,8 @@ public final class Priv {
                     }
                 });
                 if (r == null) {
-                    return fallback("Dhizuku 服务没连上");
+                    Store.get(ctx).log("priv.fail", "Dhizuku 服务没连上（安装）：" + dhizukuError);
+                    return fallback("Dhizuku 服务没连上：" + dhizukuError);
                 }
                 return new JSONObject(r);
             }

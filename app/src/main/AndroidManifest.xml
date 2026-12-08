@@ -80,6 +80,19 @@
         </intent-filter>
     </service>
 
+    <!-- 本 App 自己当设备所有者的入口（Dhizuku 用户服务在部分 ROM 上不可用时走这条路） -->
+    <receiver
+        android:name=".priv.CcAdminReceiver"
+        android:exported="true"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+        <meta-data
+            android:name="android.app.device_admin"
+            android:resource="@xml/device_admin" />
+        <intent-filter>
+            <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+        </intent-filter>
+    </receiver>
+
     <receiver
             android:name=".BootReceiver"
             android:enabled="true"
