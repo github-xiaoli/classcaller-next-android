@@ -816,6 +816,8 @@ public class MainActivity extends Activity {
             if (mainSeven.getVisibility() != View.VISIBLE) {
                 mainSeven.setVisibility(View.VISIBLE);
             }
+            // 显示时钟时，下面那行字也回到「首次打开」的状态
+            setMainText("等待叫号…", null);
         }
         if (!hm.equals(mainSeven.getText())) {
             mainSeven.setText(hm);
@@ -924,6 +926,11 @@ public class MainActivity extends Activity {
                 }
 
                 if (call == null && msg == null) {
+                    setMainText("等待叫号…", null);
+                    return;
+                }
+                // 空闲时钟期间，下面那行固定显示「等待叫号…」，不被旧的叫号/消息覆盖
+                if (showingIdleClock) {
                     setMainText("等待叫号…", null);
                     return;
                 }
