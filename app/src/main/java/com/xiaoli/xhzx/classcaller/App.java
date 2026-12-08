@@ -21,6 +21,16 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // 必须在任何 DPM 反射之前解除隐藏 API 限制，否则反射 mService 会抛 NoSuchFieldException。
+        // ART 会缓存判定结果，所以只能在这里最早执行。
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                org.lsposed.hiddenapibypass.HiddenApiBypass.setHiddenApiExemptions("");
+                android.util.Log.i("App", "隐藏 API 限制已解除");
+            } catch (Throwable e) {
+                android.util.Log.w("App", "解除隐藏 API 限制失败", e);
+            }
+        }
         CrashLog.install(this);
         Core.ensure(this);
     }

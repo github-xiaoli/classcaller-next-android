@@ -129,6 +129,12 @@ public final class DhizukuDpm {
             return;
         }
         try {
+            org.lsposed.hiddenapibypass.HiddenApiBypass.setHiddenApiExemptions("");
+            Log.i(TAG, "已用 HiddenApiBypass 解除限制");
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
             Class<?> vmClass = Class.forName("dalvik.system.VMRuntime");
             Object vm = vmClass.getMethod("getRuntime").invoke(null);
             vmClass.getMethod("setHiddenApiExemptions", String[].class)
