@@ -53,7 +53,7 @@
     <p class="hint">重启会中断当前的叫号和监控；点了之后还要再确认一次。</p>
     <div class="form-grid">
       <button id="btn-restart-app" class="btn">重启软件（只重启叫号器）</button>
-      <button id="btn-restart-device" class="btn">重启设备（整台平板）</button>
+      <button id="btn-restart-device" class="btn">重启设备（整台叫号器）</button>
     </div>
         <h2>软件更新</h2>
     <p class="hint" id="update-state">当前版本：—</p>
@@ -100,7 +100,7 @@
   <section class="panel hidden" id="tab-network">
     <h2>局域网访问</h2>
     <div class="kv"><span class="k">本机打开</span><span class="v" id="net-local">—</span></div>
-    <div class="kv"><span class="k">老师这边的浏览器/平板</span><span class="v" id="net-lan">—</span></div>
+    <div class="kv"><span class="k">老师这边的浏览器/叫号器</span><span class="v" id="net-lan">—</span></div>
     <div class="kv"><span class="k">PIN 码</span><span class="v pin-big" id="net-pin">—</span></div>
     <div class="kv"><span class="k">管理密码</span><span class="v" id="net-admin">—</span></div>
     <div class="kv"><span class="k">设备识别码</span><span class="v" id="net-code">—</span></div>
@@ -112,7 +112,7 @@
       <label>端口 <input id="set-port" type="number" min="1" max="65535" /></label>
       <label class="checkbox"><input id="set-pin-required" type="checkbox" /> 局域网访问需要 PIN</label>
     </div>
-    <p class="hint">改端口后需要重启软件才生效。PIN 只保存在这台电脑上，不上传任何服务器。<br>
+    <p class="hint">改端口后需要重启软件才生效。PIN 只保存在这台叫号器上，不上传任何服务器。<br>
       「管理密码」用于打开设备管理页（校外也能打开，但没有密码进不去），只在服务端校验。</p>
     <div id="pin-blocked-box" class="hidden" style="border:1px solid #f2d3d3;background:#fef2f2;border-radius:10px;padding:12px;margin:10px 0">
       <b style="color:#b3261e">外部访问已关闭</b>
@@ -139,7 +139,7 @@
       <label>信令服务 <input id="set-signal-url" type="text" placeholder="wss://signal.xhzx.qzz.io" /></label>
     </div>
     <p class="hint">
-      直连说明：音视频和文件全部在「这台电脑」和「老师这边的浏览器」之间点对点传输，信令服务器只负责帮双方互相找到对方，
+      直连说明：音视频和文件全部在「这台浏览器」和「老师这边的浏览器」之间点对点传输，信令服务器只负责帮双方互相找到对方，
       <b>不转发、不保存任何画面、声音、文件、名册数据</b>。没有中继服务器，所以两边网络太严（比如都只允许 443 出网）时可能连不上。
     </p>
     <p class="hint" id="p2p-state"></p>

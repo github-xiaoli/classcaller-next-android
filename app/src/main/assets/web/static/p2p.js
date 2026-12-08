@@ -484,7 +484,7 @@ const P2P = (() => {
 
   let talkTracks = [];
 
-  /** 对讲：把老师这边的浏览器麦克风作为音频轨推给设备，由电脑喇叭放出来。 */
+  /** 对讲：把老师这边的浏览器麦克风作为音频轨推给设备，由叫号器喇叭放出来。 */
   async function startTalk() {
     if (!S.pc) throw new Error("还没连上设备");
     if (talkTracks.length) return true;

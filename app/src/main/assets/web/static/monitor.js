@@ -39,7 +39,7 @@
       $("cam-fps").value = String(pref.fps || d.fps || 15);
       if (!sel.value) sel.value = String(d.index || 0);
       if (state.remote) {
-        $("talk-status").textContent = "对讲：老师这边的浏览器说话 → 设备音箱出声，电脑端会出现红色提示条。";
+        $("talk-status").textContent = "对讲：老师这边的浏览器说话 → 设备音箱出声，叫号器会出现红色提示条。";
       }
     } catch (e) { toast("读不到摄像头列表：" + e.message); }
   }

@@ -149,7 +149,7 @@
     if (btn) btn.disabled = true;
     try {
       await api("message.send", { text: text, teacher: state.teacher });
-      toast("消息已发送，电脑端将语音读出");
+      toast("消息已发送，叫号器将语音读出");
     } catch (e) {
       box.value = text;
       toast("发送失败：" + e.message);
