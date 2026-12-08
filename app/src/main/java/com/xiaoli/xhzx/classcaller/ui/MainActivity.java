@@ -929,6 +929,11 @@ public class MainActivity extends Activity {
                     setMainText("等待叫号…", null);
                     return;
                 }
+                // 空闲时钟期间，下面那行固定显示「等待叫号…」，不被旧的叫号/消息覆盖
+                if (showingIdleClock) {
+                    setMainText("等待叫号…", null);
+                    return;
+                }
                 // yyyy-MM-dd HH:mm:ss 的字符串可以直接比大小
                 if (msg != null && msgTs.compareTo(callTs) >= 0) {
                     setMainText(msg.optString("text"),
