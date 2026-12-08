@@ -100,7 +100,7 @@
   <section class="panel hidden" id="tab-network">
     <h2>局域网访问</h2>
     <div class="kv"><span class="k">本机打开</span><span class="v" id="net-local">—</span></div>
-    <div class="kv"><span class="k">手机/平板</span><span class="v" id="net-lan">—</span></div>
+    <div class="kv"><span class="k">老师这边的浏览器/平板</span><span class="v" id="net-lan">—</span></div>
     <div class="kv"><span class="k">PIN 码</span><span class="v pin-big" id="net-pin">—</span></div>
     <div class="kv"><span class="k">管理密码</span><span class="v" id="net-admin">—</span></div>
     <div class="kv"><span class="k">设备识别码</span><span class="v" id="net-code">—</span></div>
@@ -134,12 +134,12 @@
     <div class="kv"><span class="k">主机名</span><span class="v pin-big" id="net-room">—</span></div>
     <div class="kv"><span class="k">校外访问页</span><span class="v" id="net-remote-url">—</span></div>
     <div class="form-grid">
-      <label class="checkbox"><input id="set-p2p-enabled" type="checkbox" /> 启用 P2P 直连（手机在校外用连接码接入）</label>
+      <label class="checkbox"><input id="set-p2p-enabled" type="checkbox" /> 启用 P2P 直连（老师这边的浏览器在校外用连接码接入）</label>
       <label>校外访问页地址 <input id="set-remote-url" type="text" placeholder="https://classcaller.pages.dev" /></label>
       <label>信令服务 <input id="set-signal-url" type="text" placeholder="wss://signal.xhzx.qzz.io" /></label>
     </div>
     <p class="hint">
-      直连说明：音视频和文件全部在「这台电脑」和「手机」之间点对点传输，信令服务器只负责帮双方互相找到对方，
+      直连说明：音视频和文件全部在「这台电脑」和「老师这边的浏览器」之间点对点传输，信令服务器只负责帮双方互相找到对方，
       <b>不转发、不保存任何画面、声音、文件、名册数据</b>。没有中继服务器，所以两边网络太严（比如都只允许 443 出网）时可能连不上。
     </p>
     <p class="hint" id="p2p-state"></p>
@@ -166,7 +166,7 @@
           <option value="touch">真实触摸注入</option>
         </select>
       </label>
-      <label>手机触控方式
+      <label>老师这边的浏览器触控方式
         <select id="set-remote-touch">
           <option value="auto">自动（推荐）</option>
           <option value="touch">只用触摸注入</option>
@@ -174,7 +174,7 @@
         </select>
       </label>
     </div>
-    <p class="hint">画质越高越清晰，也越吃 Wi-Fi 带宽；手机看讲台建议「高清」，网络差就选「流畅」。</p>
+    <p class="hint">画质越高越清晰，也越吃 Wi-Fi 带宽；老师这边的浏览器看讲台建议「高清」，网络差就选「流畅」。</p>
     <div class="modal-foot" style="padding-left:0"><button id="btn-save-control" class="btn primary">保存设置</button></div>
   </section>
   <!-- ============================ 软件升级 ============================ -->

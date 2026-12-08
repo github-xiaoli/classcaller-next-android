@@ -7,7 +7,7 @@
  * 页面代码不需要关心走哪条路，所以叫号、名册、文件、远控的逻辑只写一遍。
  */
 const CC = (() => {
-  const LS_DEVICES = "cc_devices";   // 手机记住连过的设备
+  const LS_DEVICES = "cc_devices";   // 老师这边的浏览器记住连过的设备
   const SS_CHOSEN = "cc_device_ok";  // 本次浏览已经选过设备
 
   const state = {
@@ -255,7 +255,7 @@ function devices() {
           (known.length ? rows : '<p class="hint">还没有添加过设备，点右上角「＋ 添加设备」，'
             + "填设备的主机名和 PIN 就行。</p>") +
           '<p class="hint cc-dlg-msg" style="min-height:20px;margin-top:10px"></p>' +
-          '<p class="hint">主机名和 PIN 在设备的「设置 → 内网服务」里；画面和文件只在手机与那台电脑之间直连。</p>';
+          '<p class="hint">主机名和 PIN 在设备的「设置 → 内网服务」里；画面和文件只在老师这边的浏览器与那台电脑之间直连。</p>';
 
         body.querySelectorAll(".cc-dev-go").forEach((b) => {
           b.addEventListener("click", () => {
@@ -282,7 +282,7 @@ function devices() {
           b.addEventListener("click", (ev) => {
             ev.stopPropagation();
             const host = b.dataset.host;
-            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台手机不再记住它，设备和云端登记不受影响）")) return;
+            if (!confirm("从列表里删除设备「" + host + "」？\n（只是这台老师这边的浏览器不再记住它，设备和云端登记不受影响）")) return;
             forgetDevice(host);
             try { localStorage.removeItem("cc_pin_" + host); } catch (e) { /* 忽略 */ }
             renderList();
@@ -568,7 +568,7 @@ function devices() {
       + "border-bottom:1px solid #f2d3d3;color:#b3261e;font:13px/1.5 'Microsoft YaHei',system-ui;"
       + "padding:8px 12px;display:flex;gap:10px;align-items:center;justify-content:center;"
       + "box-shadow:0 2px 8px rgba(20,40,90,.12)";
-    bar.innerHTML = '<span>⚠️ 服务器上还没有这台电脑的设备记录，校外手机暂时连不上。</span>'
+    bar.innerHTML = '<span>⚠️ 服务器上还没有这台电脑的设备记录，校外老师这边的浏览器暂时连不上。</span>'
       + '<button id="cc-dev-warn-go" class="btn danger small">去设备管理</button>'
       + '<button id="cc-dev-warn-x" class="btn ghost small">知道了</button>';
     document.body.appendChild(bar);
