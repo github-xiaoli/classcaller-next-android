@@ -70,7 +70,17 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <receiver
+        <!-- Dhizuku 用户服务：必须在这里声明，Dhizuku 才能 bindUserService 起来。
+         缺了这条会表现为「提权不可用 / Dhizuku 服务没连上」。 -->
+    <service
+        android:name=".priv.CcUserService"
+        android:exported="false">
+        <intent-filter>
+            <action android:name="com.rosan.dhizuku.USER_SERVICE" />
+        </intent-filter>
+    </service>
+
+    <receiver
             android:name=".BootReceiver"
             android:enabled="true"
             android:exported="true">

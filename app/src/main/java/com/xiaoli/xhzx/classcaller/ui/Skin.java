@@ -142,6 +142,21 @@ public final class Skin {
         walk(ctx, root, accent, primaryCs);
     }
 
+    /** 这个背景是不是「实心主题色按钮」（bg_btn_primary）——是的话文字必须保持白色。 */
+    private static boolean filledButton(Context ctx, android.graphics.drawable.Drawable.ConstantState cs) {
+        if (ctx == null || cs == null) {
+            return false;
+        }
+        try {
+            android.graphics.drawable.Drawable ref =
+                    ctx.getResources().getDrawable(R.drawable.bg_btn_primary);
+            return ref != null && ref.getConstantState() != null
+                    && ref.getConstantState().equals(cs);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     private static void walk(Context ctx, View v, int accent,
                              android.graphics.drawable.Drawable.ConstantState primaryCs) {
         try {
@@ -152,7 +167,15 @@ public final class Skin {
                 if (primaryCs != null && cs != null && cs.equals(primaryCs)) {
                     bg.mutate().setTint(accent);
                 } else if (v instanceof android.widget.Button) {
-                    ((TextView) v).setTextColor(accent);
+                    // 只给「描边/透明底」的按钮刷主题色文字。
+                    // 蓝底实心按钮（BtnPrimary）刷了就是「蓝字+蓝底」→ 字彻底看不见。
+                    // 判断依据用「当前文字是不是白色」：白色就是实心按钮，不动它。
+                    // （不能靠背景 drawable 比对：Material 会给按钮再包一层 RippleDrawable）
+                    int cur = ((TextView) v).getCurrentTextColor();
+                    boolean whiteText = (cur == 0xFFFFFFFF) || (cur == -1);
+                    if (!whiteText && !filledButton(ctx, cs)) {
+                        ((TextView) v).setTextColor(accent);
+                    }
                 }
             }
             if (v instanceof android.view.ViewGroup) {

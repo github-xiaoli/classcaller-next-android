@@ -1,8 +1,8 @@
 {
-  "version": "0.2.26",
+  "version": "0.2.27",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.26/ClassCaller-Android-v0.2.26-release.apk",
-  "size": 15768494,
-  "notes": "播报音量叠加增益(+12dB，可配)、设备所有者强制设默认桌面、下载时限只作用于连接段；网页端空闲显示时间/消息滚动/cookie老师名/设备重命名。",
-  "sha256": "452908c610ee94c488d03eea12f6e9365aebadc66f644b057e340cd489b06e12"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.27/ClassCaller-Android-v0.2.27-release.apk",
+  "size": 0,
+  "notes": "修按钮文字不可见（主题色把白字染成蓝字）；清单补声明 Dhizuku 用户服务，修「提权不可用 / Dhizuku 服务没连上」。",
+  "sha256": ""
 }
