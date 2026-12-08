@@ -11,8 +11,8 @@ android {
         // 需求：最低不大于安卓 9，越低越好 → 定在 Android 5.0（API 21）
         minSdk 21
         targetSdk 34
-        versionCode 31
-        versionName "0.2.29"
+        versionCode 32
+        versionName "0.2.30"
         resConfigs "zh", "en"
     }
 
@@ -86,4 +86,6 @@ dependencies {
     // 这个库实际上只有客户端的 Java/AIDL 类、没有任何资源，所以把 classes.jar
     // 单独放进 app/libs 直接当 jar 用（见 app/libs/README.md）。
     implementation files('libs/dhizuku-api-2.8.0.jar')
+    // 解除隐藏 API 限制：反射 DevicePolicyManager.mService 需要它（API 28+）
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
 }

@@ -1,8 +1,8 @@
 {
-  "version": "0.2.29",
+  "version": "0.2.30",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.29/ClassCaller-Android-v0.2.29-release.apk",
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.30/ClassCaller-Android-v0.2.30-release.apk",
   "size": 0,
-  "notes": "新增 Dhizuku 直连通道（binderWrapper 替换 DevicePolicyManager.mService），不再依赖会崩溃的用户服务，华为/荣耀机也能提权；提权失败时给出可操作指引。",
+  "notes": "提权修复：Dhizuku 直连通道（binderWrapper 替换 DevicePolicyManager.mService）+ HiddenApiBypass 解除隐藏API限制，彻底绕开华为/荣耀ROM上崩溃的用户服务。实测华为 P9/EMUI9 上组织名写入成功。",
   "sha256": ""
 }
