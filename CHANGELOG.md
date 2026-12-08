@@ -1,5 +1,20 @@
 # 更新记录
 
+## v0.2.27（修按钮没字 + 修 Dhizuku 提权绑定）
+
+**按钮文字看不见**
+- 根因：`Skin.walk()` 会把**所有 Button 的文字色刷成主题色**，于是蓝底实心按钮变成「蓝字+蓝底」，字彻底消失。
+- 表现：`申请摄像头 / 麦克风 / 通知权限`、`立即应用保护` 都是空白色块。
+- 改法：文字本来就是白色的按钮不再染色（Material 会给按钮套一层 RippleDrawable，只靠背景 drawable 比对判断不出来）。
+
+**「提权不可用 / Dhizuku 服务没连上」**
+- 根因：`AndroidManifest.xml` 里**没有声明** `CcUserService`，Dhizuku 无法 `bindUserService`。
+- 改法：补上
+  `<service android:name=".priv.CcUserService" android:exported="false">`
+  并带 `com.rosan.dhizuku.USER_SERVICE` 的 intent-filter。
+- 验证：启动后日志出现 `org_name 已同步到系统设备组织名：…`，
+  说明用户服务绑定成功且能执行设备所有者操作。
+
 ## v0.2.26（音量增益 + 设默认桌面 + 下载时限修正 + 网页三项）
 
 **音量（解决「最大也不够大」）**

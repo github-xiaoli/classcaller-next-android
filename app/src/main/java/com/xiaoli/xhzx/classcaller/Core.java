@@ -23,10 +23,13 @@ import com.xiaoli.xhzx.classcaller.core.Tls;
  */
 public final class Core {
 
+    /** ensure() 里的「一次性启动任务」是否已经跑过（每个进程一次）。 */
+    private static boolean onceAfterEnsure = false;
+
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.26";
-    public static final String VERSION_CODE = "28";
+    public static final String VERSION_NAME = "0.2.27";
+    public static final String VERSION_CODE = "29";
 
     private static Context app;
     private static Api api;
@@ -63,6 +66,38 @@ public final class Core {
             Tls.init(app);
         } catch (Throwable e) {
             Log.w(TAG, "TLS 初始化失败", e);
+        }
+        // 进程启动时（不管是从桌面点开、还是开机自启）跑一次：
+        // ① 探一下 Dhizuku 用户服务能不能绑上（只读，不改策略）；
+        // ② 把配置里的组织名同步到系统。
+        // 注意：以前这两件事只写在 start() 里，而 start() 只有开机广播/「重启软件」才调，
+        // 手动打开 App 根本不会执行 —— 这是个真 bug。
+        if (!onceAfterEnsure) {
+            onceAfterEnsure = true;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        android.util.Log.i("CCPriv", "开始探测 Dhizuku 用户服务");
+                        org.json.JSONObject o = com.xiaoli.xhzx.classcaller.priv.Priv.apply(app,
+                                new org.json.JSONObject().put("ping", true));
+                        String r = "用户服务探测：" + (o == null ? "null" : o.toString());
+                        android.util.Log.i("CCPriv", r);
+                        try {
+                            com.xiaoli.xhzx.classcaller.core.Store.get(app).log("priv.ping", r);
+                        } catch (Throwable ignored) {
+                        }
+                    } catch (Throwable e) {
+                        android.util.Log.w("CCPriv", "用户服务探测异常", e);
+                        try {
+                            com.xiaoli.xhzx.classcaller.core.Store.get(app).log("priv.ping",
+                                    "用户服务探测异常：" + e);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    syncOrgName();
+                }
+            }, "priv-probe").start();
         }
     }
 
