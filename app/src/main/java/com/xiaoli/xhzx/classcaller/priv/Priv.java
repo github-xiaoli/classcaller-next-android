@@ -162,6 +162,25 @@ public final class Priv {
         final String opt = options == null ? "{}" : options.toString();
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
+                // ① 优先走「直连」：binderWrapper 替换 mService。
+                // 它只在自家进程做一次 Binder 调用，不 fork app_process，
+                // 所以华为/荣耀这类 ROM 上不会触发 HwResources 崩溃。
+                if (DhizukuDpm.ready(ctx)) {
+                    try {
+                        JSONObject out = new JSONObject(Protect.apply(DhizukuDpm.dpCtx(), opt));
+                        logFailures(ctx, out);
+                        return out;
+                    } catch (Throwable e) {
+                        Log.w(TAG, "Dhizuku 直连失败，降级到用户服务", e);
+                        DhizukuDpm.reset();
+                    }
+                } else {
+                    try {
+                        Store.get(ctx).log("priv.direct", "直连不可用：" + DhizukuDpm.error());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // ② 直连不行再走原来的用户服务
                 String r = withService(ctx, new Call() {
                     @Override
                     public String run(CcUserService.Client c) {
@@ -218,6 +237,26 @@ public final class Priv {
         }
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
+                // 直连优先：本进程内以 DO 身份跑 PackageInstaller 会话
+                if (DhizukuDpm.ready(ctx)) {
+                    android.os.ParcelFileDescriptor pfd1 = null;
+                    try {
+                        pfd1 = android.os.ParcelFileDescriptor.open(apk,
+                                android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                        return new JSONObject(Protect.installApk(
+                                DhizukuDpm.dpCtx(), pfd1, restoreBlock));
+                    } catch (Throwable e) {
+                        Log.w(TAG, "直连安装失败，降级到用户服务", e);
+                        DhizukuDpm.reset();
+                    } finally {
+                        try {
+                            if (pfd1 != null) {
+                                pfd1.close();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
                 String r = withService(ctx, new Call() {
                     @Override
                     public String run(CcUserService.Client c) {
