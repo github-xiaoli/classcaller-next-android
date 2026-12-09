@@ -24,6 +24,7 @@ import com.xiaoli.xhzx.classcaller.Core;
 import com.xiaoli.xhzx.classcaller.R;
 import com.xiaoli.xhzx.classcaller.core.Api;
 import com.xiaoli.xhzx.classcaller.core.Cfg;
+import com.xiaoli.xhzx.classcaller.core.Store;
 import com.xiaoli.xhzx.classcaller.core.Identity;
 import com.xiaoli.xhzx.classcaller.core.NetWatch;
 import com.xiaoli.xhzx.classcaller.core.Pin;
@@ -763,6 +764,31 @@ public class MainActivity extends Activity {
     }
 
     /** 每 0.5 秒跑一次：冒号闪烁 + 判断要不要显示空闲时钟。 */
+    private int p2pWatchdogTicks = 0;
+
+    /**
+     * 确保 P2P 主机在跑。
+     *
+     * <p>以前只有启动流程里调一次 start()，一旦那次失败（或被系统杀掉后重建进程），
+     * 主机就一直停着 —— 表现就是「软件开着但浏览器连不上，重启软件才好」。
+     */
+    private void ensureP2pRunning() {
+        try {
+            if (!Cfg.get(this).bool("p2p_enabled")) {
+                return;
+            }
+            RtcHost host = RtcHost.get(this);
+            JSONObject st = host.statusJson();
+            if (st != null && st.optBoolean("enabled")) {
+                return;
+            }
+            Store.get(this).log("p2p.watchdog", "检测到 P2P 主机未运行，自动拉起");
+            host.start();
+        } catch (Throwable e) {
+            android.util.Log.w("CcMain", "P2P 看门狗失败", e);
+        }
+    }
+
     private void startUiTicker() {
         if (uiTick != null) {
             return;
@@ -773,6 +799,15 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     tickHalfSecond();
+                } catch (Throwable ignored) {
+                }
+                // P2P 看门狗：每 30 秒确认主机还在跑（重启/异常退出后自动拉起）
+                try {
+                    p2pWatchdogTicks++;
+                    if (p2pWatchdogTicks >= 60) {
+                        p2pWatchdogTicks = 0;
+                        ensureP2pRunning();
+                    }
                 } catch (Throwable ignored) {
                 }
                 if (uiTick != null) {
