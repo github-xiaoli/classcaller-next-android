@@ -630,6 +630,7 @@ public final class RtcHost {
                     error = "";
                     lastPong = System.currentTimeMillis();
                     retryAttempt = 0;          // 连上了就把退避重置
+                    lastWsOpenAt = System.currentTimeMillis();
                     startPing();               // 关键：每次重连都要重启心跳（以前只在 start() 里启一次）
                     Store.get(ctx).log("p2p.signal", "已连接信令，房间 " + Identity.hostname(ctx));
                 }
@@ -690,6 +691,24 @@ public final class RtcHost {
         if (!running || ctrl == null) {
             return;
         }
+        long now0 = System.currentTimeMillis();
+        // 防抖：已经有可用通道就别折腾（重连会打断正在协商的 ICE，反而连不上）
+        try {
+            for (Peer x : peers.values()) {
+                if (x.channelOpen()) {
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 信令刚连上不到 15 秒、或 10 秒内已经强制重连过一次 → 跳过
+        if (lastWsOpenAt > 0 && now0 - lastWsOpenAt < 15000) {
+            return;
+        }
+        if (now0 - lastForceReconnectAt < 10000) {
+            return;
+        }
+        lastForceReconnectAt = now0;
         try {
             Store.get(ctx).log("p2p.retry", "网络/亮屏事件触发重连");
         } catch (Throwable ignored) {
@@ -712,6 +731,10 @@ public final class RtcHost {
     // ---------------------------------------------------------------- 唤醒触发
     /** 连续重连失败的次数，用来做指数退避。 */
     private volatile int retryAttempt = 0;
+    /** 信令上一条连接建立的时间（用于 forceReconnect 防抖）。 */
+    private volatile long lastWsOpenAt = 0;
+    /** 上次强制重连的时间（10 秒内只允许一次）。 */
+    private volatile long lastForceReconnectAt = 0;
     private BroadcastReceiver wakeReceiver;
     private ConnectivityManager.NetworkCallback netCallback;
 
@@ -1150,8 +1173,8 @@ public final class RtcHost {
                 if (peer.channelOpen() || peer.authorized) {
                     return;                     // 正常连上
                 }
-                if (peer.retries >= 1) {
-                    Store.get(ctx).log("p2p.retry", "通道仍未建立，放弃重建：" + peer.id);
+                if (peer.retries >= 3) {
+                    Store.get(ctx).log("p2p.retry", "通道重建 3 次仍未建立，放弃：" + peer.id);
                     return;
                 }
                 Store.get(ctx).log("p2p.retry", "通道 6 秒未建立，重发 offer：" + peer.id);
