@@ -1089,6 +1089,16 @@ public final class RtcHost {
             Store.get(ctx).log("p2p.reject", "外部访问已关闭，拒绝新设备：" + name);
             return;
         }
+        // 关键：同一个 viewer 在协商期间可能重复发 offer（浏览器自己会重试）。
+        // 以前这里无条件 dropPeer 再重建，等于把自己正在协商的那条连接掐掉 →
+        // 建了又拆、拆了又建，永远差一口气（表现为「连不上，刷新一下又好」）。
+        Peer existing = peers.get(viewerId);
+        if (existing != null && existing.pc != null
+                && !existing.channelOpen()
+                && (System.currentTimeMillis() - existing.created) < 15000L) {
+            Store.get(ctx).log("p2p.retry", "协商中，忽略重复 offer：" + viewerId);
+            return;
+        }
         dropPeer(viewerId);
         ensureIce(new Runnable() {
             @Override
@@ -1192,8 +1202,8 @@ public final class RtcHost {
                 if (peer.channelOpen() || peer.authorized) {
                     return;                     // 正常连上
                 }
-                if (peer.retries >= 3) {
-                    Store.get(ctx).log("p2p.retry", "通道重建 3 次仍未建立，放弃：" + peer.id);
+                if (peer.retries >= 8) {
+                    Store.get(ctx).log("p2p.retry", "通道重建 8 次仍未建立，放弃：" + peer.id);
                     return;
                 }
                 Store.get(ctx).log("p2p.retry", "通道 6 秒未建立，重发 offer：" + peer.id);
@@ -1260,6 +1270,19 @@ public final class RtcHost {
                 Store.get(ctx).log("p2p.peer", peer.id + " ICE " + state);
                 if (state == PeerConnection.IceConnectionState.CLOSED) {
                     dropPeer(peer.id);
+                    return;
+                }
+                // FAILED：别干等超时，2 秒后立刻重建一次
+                if (ctrl != null && running && peer.retries < 8) {
+                    ctrl.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (running && peers.get(peer.id) == peer) {
+                                dropPeer(peer.id);
+                                createPeer(peer.id, peer.name, peer.retries + 1);
+                            }
+                        }
+                    }, 2000);
                 }
             }
         }
