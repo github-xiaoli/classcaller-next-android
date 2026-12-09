@@ -2,7 +2,7 @@
   "version": "0.2.33",
   "prerelease": true,
   "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.33/ClassCaller-Android-v0.2.33-release.apk",
-  "size": 0,
-  "notes": "空闲时钟期间下方文字固定为「等待叫号…」；撤销全部限制走直连通道；新增远程 priv.clear。",
-  "sha256": ""
+  "size": 15779917,
+  "notes": "空闲时钟时下方文字固定「等待叫号…」；撤销全部限制改为走 Dhizuku 直连通道（修静默失败）；新增远程 priv.clear；文本消息绿色滚动、老师名只存浏览器。",
+  "sha256": "5a4c91dc9849fd250f65929f61e15e9fc27dd48e7f2a684786b3cd108d575dc6"
 }

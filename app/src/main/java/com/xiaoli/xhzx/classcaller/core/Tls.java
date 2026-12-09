@@ -59,7 +59,11 @@ public final class Tls {
             client = base(factory, merged).build();
             wsClient = base(factory, merged)
                     .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)   // WebSocket 要长连
-                    .pingInterval(0, java.util.concurrent.TimeUnit.SECONDS)
+                    // 以前这里是 0（关闭 okhttp 自带的 ping）。关掉之后 okhttp 永远发现不了
+                    // 「连接已经死了」：WiFi 断开、手机睡几小时，TCP 变僵尸，onFailure 不会回调，
+                    // 只能重启 App 才能恢复。打开后 okhttp 每 20 秒 ping 一次，
+                    // 收不到 pong 就主动关连接并回调 onFailure，重连逻辑才有机会跑。
+                    .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
                     .build();
         } catch (Exception e) {
             Log.w(TAG, "自定义信任链失败，退回系统默认", e);
@@ -70,6 +74,7 @@ public final class Tls {
             wsClient = new OkHttpClient.Builder()
                     .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+                    .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
                     .build();
         }
     }

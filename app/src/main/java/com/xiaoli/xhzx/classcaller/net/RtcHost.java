@@ -1,6 +1,11 @@
 package com.xiaoli.xhzx.classcaller.net;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
@@ -169,11 +174,13 @@ public final class RtcHost {
         }
         startPing();
         connect();
+        registerWakeTriggers();
         Store.get(ctx).log("p2p.start", "P2P 主机启动");
     }
 
     public synchronized void stop() {
         running = false;
+        unregisterWakeTriggers();
         stopPing();
         closeWs();
         closeAllPeers();
@@ -614,14 +621,31 @@ public final class RtcHost {
             return;
         }
         String url = SignalApi.wsUrl(Cfg.get(ctx).str("signal_url"), signalQuery());
+        // 关键：开新连接前先把旧 socket 真正取消掉。
+        // 否则会出现「两条主机连接同时在房间里」，云端每来一条就踢掉旧的，
+        // 两边互踢 → 表现为「连不上 / 不停重连」。
+        WebSocket prev = ws;
+        ws = null;
+        if (prev != null) {
+            try {
+                prev.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             ws = client.newWebSocket(new Request.Builder().url(url)
                     .addHeader("User-Agent", "ClassCallerAndroid/" + com.xiaoli.xhzx.classcaller.Core.VERSION_NAME)
                     .build(), new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     error = "";
                     lastPong = System.currentTimeMillis();
+                    retryAttempt = 0;          // 连上了就把退避重置
+                    lastWsOpenAt = System.currentTimeMillis();
+                    startPing();               // 关键：每次重连都要重启心跳（以前只在 start() 里启一次）
                     Store.get(ctx).log("p2p.signal", "已连接信令，房间 " + Identity.hostname(ctx));
                 }
 
@@ -636,6 +660,9 @@ public final class RtcHost {
 
                 @Override
                 public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     error = "信令连接失败：" + t.getMessage();
                     Log.w(TAG, error, t);
                     ws = null;
@@ -644,6 +671,9 @@ public final class RtcHost {
 
                 @Override
                 public void onClosed(WebSocket webSocket, int code, String reason) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     ws = null;
                     if (running) {
                         scheduleReconnect();
@@ -660,6 +690,9 @@ public final class RtcHost {
         if (!running || ctrl == null) {
             return;
         }
+        // 指数退避：1s, 2s, 4s, 8s, 16s, 30s 封顶；永不放弃（以前固定 3 秒、也没有次数兜底）
+        retryAttempt = Math.min(retryAttempt + 1, 6);
+        long delay = Math.min(30000L, 1000L << Math.min(retryAttempt - 1, 5));
         ctrl.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -667,7 +700,125 @@ public final class RtcHost {
                     connect();
                 }
             }
-        }, 3000);
+        }, delay);
+    }
+
+    /**
+     * 立刻重建信令连接（网络恢复 / 屏幕点亮 / 用户解锁时调用）。
+     * 这是最快的一条恢复路径：不用等心跳超时。
+     */
+    public void forceReconnect() {
+        if (!running || ctrl == null) {
+            return;
+        }
+        long now0 = System.currentTimeMillis();
+        // 防抖：已经有可用通道就别折腾（重连会打断正在协商的 ICE，反而连不上）
+        try {
+            for (Peer x : peers.values()) {
+                if (x.channelOpen()) {
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 信令刚连上不到 15 秒、或 10 秒内已经强制重连过一次 → 跳过
+        if (lastWsOpenAt > 0 && now0 - lastWsOpenAt < 15000) {
+            return;
+        }
+        if (now0 - lastForceReconnectAt < 10000) {
+            return;
+        }
+        lastForceReconnectAt = now0;
+        try {
+            Store.get(ctx).log("p2p.retry", "网络/亮屏事件触发重连");
+        } catch (Throwable ignored) {
+        }
+        retryAttempt = 0;
+        closeWs();
+        if (pingTimer == 0) {
+            startPing();
+        }
+        ctrl.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (running && ws == null) {
+                    connect();
+                }
+            }
+        }, 800);
+    }
+
+    // ---------------------------------------------------------------- 唤醒触发
+    /** 连续重连失败的次数，用来做指数退避。 */
+    private volatile int retryAttempt = 0;
+    /** 信令上一条连接建立的时间（用于 forceReconnect 防抖）。 */
+    private volatile long lastWsOpenAt = 0;
+    /** 上次强制重连的时间（10 秒内只允许一次）。 */
+    private volatile long lastForceReconnectAt = 0;
+    private BroadcastReceiver wakeReceiver;
+    private ConnectivityManager.NetworkCallback netCallback;
+
+    /**
+     * 注册「亮屏 / 解锁 / 网络恢复」三个触发点，一有风吹草动就立刻重连。
+     * 长连接在 Doze 里本来就保不住，所以重点不是保活，而是**恢复要快**。
+     */
+    private void registerWakeTriggers() {
+        if (wakeReceiver == null) {
+            try {
+                wakeReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context c, Intent intent) {
+                        forceReconnect();
+                    }
+                };
+                IntentFilter f = new IntentFilter();
+                f.addAction(Intent.ACTION_SCREEN_ON);
+                f.addAction(Intent.ACTION_USER_PRESENT);
+                ctx.registerReceiver(wakeReceiver, f);
+            } catch (Throwable e) {
+                Log.w(TAG, "注册亮屏监听失败", e);
+                wakeReceiver = null;
+            }
+        }
+        if (netCallback == null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager)
+                        ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    netCallback = new ConnectivityManager.NetworkCallback() {
+                        @Override
+                        public void onAvailable(Network network) {
+                            forceReconnect();
+                        }
+                    };
+                    cm.registerDefaultNetworkCallback(netCallback);
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "注册网络监听失败（可忽略）", e);
+                netCallback = null;
+            }
+        }
+    }
+
+    private void unregisterWakeTriggers() {
+        if (wakeReceiver != null) {
+            try {
+                ctx.unregisterReceiver(wakeReceiver);
+            } catch (Throwable ignored) {
+            }
+            wakeReceiver = null;
+        }
+        if (netCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager)
+                        ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(netCallback);
+                }
+            } catch (Throwable ignored) {
+            }
+            netCallback = null;
+        }
     }
 
     private void closeWs() {
@@ -698,6 +849,7 @@ public final class RtcHost {
                     Store.get(ctx).log("p2p.retry", "信令心跳超时（"
                             + ((now - lastPong) / 1000) + " 秒无 pong），重连");
                     closeWs();
+                    startPing();               // 关键：自己续命，否则这个循环跑完就永久停摆
                     scheduleReconnect();
                     return;
                 }
@@ -1041,8 +1193,8 @@ public final class RtcHost {
                 if (peer.channelOpen() || peer.authorized) {
                     return;                     // 正常连上
                 }
-                if (peer.retries >= 1) {
-                    Store.get(ctx).log("p2p.retry", "通道仍未建立，放弃重建：" + peer.id);
+                if (peer.retries >= 3) {
+                    Store.get(ctx).log("p2p.retry", "通道重建 3 次仍未建立，放弃：" + peer.id);
                     return;
                 }
                 Store.get(ctx).log("p2p.retry", "通道 6 秒未建立，重发 offer：" + peer.id);

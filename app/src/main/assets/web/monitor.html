@@ -30,6 +30,14 @@
 .search-wrap svg.ic-inline { position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
   width: 15px; height: 15px; stroke: #9aa4b8; fill: none; stroke-width: 1.8; stroke-linecap: round; }
 .search-wrap input { padding-left: 32px; }
+/* 监控画面：完整显示不裁切（4:3 / 16:9 都按实际比例缩放） */
+.video-box { position: relative; background: #000; border-radius: 10px; overflow: hidden;
+  display: flex; align-items: center; justify-content: center; min-height: 220px; }
+.video-box video, .video-box canvas { width: 100%; height: auto; max-height: 70vh;
+  object-fit: contain; background: #000; display: block; transition: transform .18s ease; }
+.video-box #btn-rotate { position: absolute; right: 8px; top: 8px; z-index: 3;
+  background: rgba(0,0,0,.55); color: #fff; border-color: rgba(255,255,255,.35); }
+.video-box #cam-hint { position: absolute; }
 #cc-view { min-height: 60vh; }
 #cc-loading { padding: 40px; text-align: center; color: #8b96ad; }
 </style>

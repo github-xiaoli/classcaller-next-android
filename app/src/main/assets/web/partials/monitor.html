@@ -31,6 +31,7 @@
       <video id="cam" class="hidden" autoplay playsinline></video>
       <canvas id="cam-canvas" class="hidden"></canvas>
       <div id="cam-hint" class="empty">尚未开始查看</div>
+      <button id="btn-rotate" class="btn ghost small" title="旋转画面（0/90/180/270）">↻ 0°</button>
     </div>
     <p class="hint" id="cam-status"></p>
   </section>
@@ -38,9 +39,24 @@
   <section class="panel">
     <h2>声音与对讲</h2>
     <div class="talk-row">
-      <button id="btn-listen" class="btn">🔊 听教室声音</button>
-      <button id="btn-talk" class="btn primary">🎙 开始对讲</button>
-      <button id="btn-talk-stop" class="btn danger hidden">结束对讲</button>
+      <button id="btn-listen" class="btn" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+             style="vertical-align:-3px;margin-right:6px">
+          <path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/>
+          <path d="M15 8.5a4 4 0 0 1 0 7"/>
+          <path d="M17.5 6a7 7 0 0 1 0 12"/>
+        </svg><span>听</span>
+      </button>
+      <button id="btn-talk" class="btn primary" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+             style="vertical-align:-3px;margin-right:6px">
+          <rect x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5 11a7 7 0 0 0 14 0"/>
+          <path d="M12 18v3"/>
+        </svg><span>讲</span>
+      </button>
     </div>
     <p class="hint" id="talk-status">「听声音」和「对讲」要在老师这边的浏览器/校外浏览器上才有意义；在设备本机打开会听到自己的声音。</p>
   </section>
