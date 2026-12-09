@@ -1,6 +1,11 @@
 package com.xiaoli.xhzx.classcaller.net;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
@@ -169,11 +174,13 @@ public final class RtcHost {
         }
         startPing();
         connect();
+        registerWakeTriggers();
         Store.get(ctx).log("p2p.start", "P2P 主机启动");
     }
 
     public synchronized void stop() {
         running = false;
+        unregisterWakeTriggers();
         stopPing();
         closeWs();
         closeAllPeers();
@@ -622,6 +629,8 @@ public final class RtcHost {
                 public void onOpen(WebSocket webSocket, Response response) {
                     error = "";
                     lastPong = System.currentTimeMillis();
+                    retryAttempt = 0;          // 连上了就把退避重置
+                    startPing();               // 关键：每次重连都要重启心跳（以前只在 start() 里启一次）
                     Store.get(ctx).log("p2p.signal", "已连接信令，房间 " + Identity.hostname(ctx));
                 }
 
@@ -660,6 +669,9 @@ public final class RtcHost {
         if (!running || ctrl == null) {
             return;
         }
+        // 指数退避：1s, 2s, 4s, 8s, 16s, 30s 封顶；永不放弃（以前固定 3 秒、也没有次数兜底）
+        retryAttempt = Math.min(retryAttempt + 1, 6);
+        long delay = Math.min(30000L, 1000L << Math.min(retryAttempt - 1, 5));
         ctrl.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -667,7 +679,103 @@ public final class RtcHost {
                     connect();
                 }
             }
-        }, 3000);
+        }, delay);
+    }
+
+    /**
+     * 立刻重建信令连接（网络恢复 / 屏幕点亮 / 用户解锁时调用）。
+     * 这是最快的一条恢复路径：不用等心跳超时。
+     */
+    public void forceReconnect() {
+        if (!running || ctrl == null) {
+            return;
+        }
+        try {
+            Store.get(ctx).log("p2p.retry", "网络/亮屏事件触发重连");
+        } catch (Throwable ignored) {
+        }
+        retryAttempt = 0;
+        closeWs();
+        if (pingTimer == 0) {
+            startPing();
+        }
+        ctrl.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (running && ws == null) {
+                    connect();
+                }
+            }
+        }, 800);
+    }
+
+    // ---------------------------------------------------------------- 唤醒触发
+    /** 连续重连失败的次数，用来做指数退避。 */
+    private volatile int retryAttempt = 0;
+    private BroadcastReceiver wakeReceiver;
+    private ConnectivityManager.NetworkCallback netCallback;
+
+    /**
+     * 注册「亮屏 / 解锁 / 网络恢复」三个触发点，一有风吹草动就立刻重连。
+     * 长连接在 Doze 里本来就保不住，所以重点不是保活，而是**恢复要快**。
+     */
+    private void registerWakeTriggers() {
+        if (wakeReceiver == null) {
+            try {
+                wakeReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context c, Intent intent) {
+                        forceReconnect();
+                    }
+                };
+                IntentFilter f = new IntentFilter();
+                f.addAction(Intent.ACTION_SCREEN_ON);
+                f.addAction(Intent.ACTION_USER_PRESENT);
+                ctx.registerReceiver(wakeReceiver, f);
+            } catch (Throwable e) {
+                Log.w(TAG, "注册亮屏监听失败", e);
+                wakeReceiver = null;
+            }
+        }
+        if (netCallback == null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager)
+                        ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    netCallback = new ConnectivityManager.NetworkCallback() {
+                        @Override
+                        public void onAvailable(Network network) {
+                            forceReconnect();
+                        }
+                    };
+                    cm.registerDefaultNetworkCallback(netCallback);
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "注册网络监听失败（可忽略）", e);
+                netCallback = null;
+            }
+        }
+    }
+
+    private void unregisterWakeTriggers() {
+        if (wakeReceiver != null) {
+            try {
+                ctx.unregisterReceiver(wakeReceiver);
+            } catch (Throwable ignored) {
+            }
+            wakeReceiver = null;
+        }
+        if (netCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager)
+                        ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(netCallback);
+                }
+            } catch (Throwable ignored) {
+            }
+            netCallback = null;
+        }
     }
 
     private void closeWs() {
@@ -698,6 +806,7 @@ public final class RtcHost {
                     Store.get(ctx).log("p2p.retry", "信令心跳超时（"
                             + ((now - lastPong) / 1000) + " 秒无 pong），重连");
                     closeWs();
+                    startPing();               // 关键：自己续命，否则这个循环跑完就永久停摆
                     scheduleReconnect();
                     return;
                 }
