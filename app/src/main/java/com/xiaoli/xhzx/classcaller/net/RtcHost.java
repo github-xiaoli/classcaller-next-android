@@ -621,12 +621,26 @@ public final class RtcHost {
             return;
         }
         String url = SignalApi.wsUrl(Cfg.get(ctx).str("signal_url"), signalQuery());
+        // 关键：开新连接前先把旧 socket 真正取消掉。
+        // 否则会出现「两条主机连接同时在房间里」，云端每来一条就踢掉旧的，
+        // 两边互踢 → 表现为「连不上 / 不停重连」。
+        WebSocket prev = ws;
+        ws = null;
+        if (prev != null) {
+            try {
+                prev.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             ws = client.newWebSocket(new Request.Builder().url(url)
                     .addHeader("User-Agent", "ClassCallerAndroid/" + com.xiaoli.xhzx.classcaller.Core.VERSION_NAME)
                     .build(), new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     error = "";
                     lastPong = System.currentTimeMillis();
                     retryAttempt = 0;          // 连上了就把退避重置
@@ -646,6 +660,9 @@ public final class RtcHost {
 
                 @Override
                 public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     error = "信令连接失败：" + t.getMessage();
                     Log.w(TAG, error, t);
                     ws = null;
@@ -654,6 +671,9 @@ public final class RtcHost {
 
                 @Override
                 public void onClosed(WebSocket webSocket, int code, String reason) {
+                    if (webSocket != ws) {
+                        return;           // 旧连接的回调，忽略
+                    }
                     ws = null;
                     if (running) {
                         scheduleReconnect();
