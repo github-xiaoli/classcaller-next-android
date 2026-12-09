@@ -1274,6 +1274,11 @@ public final class RtcHost {
 
         @Override
         public void onIceCandidate(IceCandidate candidate) {
+                    try {
+                        String c = candidate == null ? "" : candidate.sdp;
+                        Store.get(ctx).log("p2p.ice", "本机候选：" + (c == null ? "" : c.substring(0, Math.min(80, c.length()))));
+                    } catch (Throwable ignored) {
+                    }
             if (candidate == null) {
                 return;
             }
