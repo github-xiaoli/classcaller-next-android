@@ -188,19 +188,16 @@
     const b = $("btn-listen");
     if (!b) return;
     b.setAttribute("aria-pressed", listening ? "true" : "false");
-    b.classList.toggle("primary", listening);
     const sp = b.querySelector("span");
-    if (sp) sp.textContent = listening ? "停止听" : "听";
+    if (sp) sp.textContent = "听";
   }
 
   function paintTalk() {
     const b = $("btn-talk");
     if (!b) return;
     b.setAttribute("aria-pressed", talking ? "true" : "false");
-    b.classList.toggle("danger", talking);
-    b.classList.toggle("primary", !talking);
     const sp = b.querySelector("span");
-    if (sp) sp.textContent = talking ? "停止讲" : "讲";
+    if (sp) sp.textContent = "讲";
   }
 
   /** 把设备那路的音频挂到 <video> 上并播放。needMic=false 时不申请本机麦克风。 */
@@ -283,6 +280,16 @@
     }
   }
 
+
+  /* 事件委托：监控页会重绘，直接 addEventListener 会绑到已销毁的节点上 */
+  document.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest("#btn-rotate")) { cycleRotation(); return; }
+    if (t.closest("#btn-listen")) { toggleListen(); return; }
+    if (t.closest("#btn-talk")) { toggleTalk(); return; }
+  });
+
   registerPage("monitor", {
   async init() {
     await CC.session();
@@ -295,9 +302,6 @@
       if (!isNaN(saved) && saved % 90 === 0) rot = (saved + 360) % 360;
     } catch (e) { /* ignore */ }
     applyRotation();
-    $("btn-rotate").addEventListener("click", cycleRotation);
-    $("btn-listen").addEventListener("click", toggleListen);
-    $("btn-talk").addEventListener("click", toggleTalk);
     paintListen();
     paintTalk();
     $("cam-select").addEventListener("change", saveOptions);
