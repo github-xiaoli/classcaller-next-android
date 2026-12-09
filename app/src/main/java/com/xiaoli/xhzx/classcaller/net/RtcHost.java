@@ -712,12 +712,11 @@ public final class RtcHost {
             return;
         }
         long now0 = System.currentTimeMillis();
-        // 防抖：已经有可用通道就别折腾（重连会打断正在协商的 ICE，反而连不上）
+        // 防抖：只要还有 peer 在（哪怕通道还没开），就说明正在协商，
+        // 这时候重连会把承载 ICE 候选的信令连接掐掉 → 永远建不起通道。
         try {
-            for (Peer x : peers.values()) {
-                if (x.channelOpen()) {
-                    return;
-                }
+            if (!peers.isEmpty()) {
+                return;
             }
         } catch (Throwable ignored) {
         }
