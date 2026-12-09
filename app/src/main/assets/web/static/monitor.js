@@ -239,11 +239,19 @@
       paintListen();
       const v = $("cam");
       if (v) { v.muted = true; }
+      // 停止听 → 让设备关掉麦克风（对讲中就别关）
+      if (!talking) {
+        try { await P2P.rpc("media.set", { mic: false }); } catch (e) { /* ignore */ }
+      }
       $("talk-status").textContent = "已停止听教室声音。";
       return;
     }
-    $("talk-status").textContent = "正在打开设备麦克风…";
-    const ok = await attachListenAudio(true);
+    // 「听」只需要播放设备那一路声音，**不需要本机麦克风**。
+    // 以前这里请求了麦克风，浏览器弹授权框，用户不点就一直卡住 → 看起来像「听不了」。
+    $("talk-status").textContent = "正在连接设备声音…";
+    // 关键：让**设备**开始采集并发送麦克风，否则网页这边永远拿不到音轨
+    try { await P2P.rpc("media.set", { mic: true }); } catch (e) { /* ignore */ }
+    const ok = await attachListenAudio(false);
     listening = ok;
     paintListen();
     $("talk-status").textContent = ok
