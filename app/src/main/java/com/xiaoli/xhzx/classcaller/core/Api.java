@@ -720,8 +720,11 @@ public final class Api {
         JSONObject err = new JSONObject();
         try {
             android.content.pm.PackageManager pm = ctx.getPackageManager();
+            // 两个标志都要：GET_SIGNING_CERTIFICATES 在部分机型上对"未安装的 APK 文件"
+            // 可能拿不到签名（返回空），这时用老的 GET_SIGNATURES 兜底。
             int flags = android.os.Build.VERSION.SDK_INT >= 28
-                    ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    ? (android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                       | android.content.pm.PackageManager.GET_SIGNATURES)
                     : android.content.pm.PackageManager.GET_SIGNATURES;
             android.content.pm.PackageInfo inApk =
                     pm.getPackageArchiveInfo(f.getAbsolutePath(), flags);
@@ -738,12 +741,18 @@ public final class Api {
                 return err;
             }
             android.content.pm.PackageInfo mine = pm.getPackageInfo(self, flags);
-            String apkSigner = signerOf(inApk);
-            String mySigner = signerOf(mine);
-            if (apkSigner.length() == 0 || !apkSigner.equals(mySigner)) {
+            java.util.Set<String> apkSigners = signersOf(inApk);
+            java.util.Set<String> mySigners = signersOf(mine);
+            log("update", "签名比对：更新包=" + apkSigners + " 已安装=" + mySigners);
+            if (apkSigners.isEmpty()) {
+                // 读不出更新包的签名就别拦 —— 交给系统安装器判断，
+                // 否则会出现"签名其实一样却被我们自己拒掉"的误杀。
+                log("update", "读不到更新包签名，交给系统判断");
+            } else if (mySigners.isEmpty()
+                    || java.util.Collections.disjoint(apkSigners, mySigners)) {
                 err.put("ok", false);
                 err.put("error", "更新包签名与当前 App 不一致，已拒绝安装");
-                log("update", "拒绝安装：签名不符 " + apkSigner + " vs " + mySigner);
+                log("update", "拒绝安装：签名不符 " + apkSigners + " vs " + mySigners);
                 return err;
             }
             long inVer = inApk.getLongVersionCode();
@@ -765,35 +774,54 @@ public final class Api {
         return null;
     }
 
-    /** APK 签名证书的 SHA-256，用来判断是不是同一个签名。 */
-    private static String signerOf(android.content.pm.PackageInfo pi) {
+    /**
+     * 取这个包的**全部**签名证书 SHA-256。
+     *
+     * <p>注意：以前只取一个字符串（优先 signingCertificateHistory），
+     * 结果在"读未安装的 APK 文件"时可能拿到空数组 → 被误判成"签名不一致"，
+     * 老师点更新直接弹「签名不符」。现在两种来源都收：
+     * {@code getApkContentsSigners()} + {@code getSigningCertificateHistory()} + 老的 {@code signatures}。
+     */
+    private static java.util.Set<String> signersOf(android.content.pm.PackageInfo pi) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if (pi == null) {
+            return out;
+        }
         try {
-            byte[] cert;
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                android.content.pm.SigningInfo si = pi.signingInfo;
-                if (si == null) {
-                    return "";
-                }
-                android.content.pm.Signature[] arr = si.hasMultipleSigners()
-                        ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
-                if (arr == null || arr.length == 0) {
-                    return "";
-                }
-                cert = arr[0].toByteArray();
-            } else {
-                if (pi.signatures == null || pi.signatures.length == 0) {
-                    return "";
-                }
-                cert = pi.signatures[0].toByteArray();
+            android.content.pm.SigningInfo si = pi.signingInfo;
+            if (si != null) {
+                addDigests(out, si.getApkContentsSigners());
+                addDigests(out, si.getSigningCertificateHistory());
             }
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            StringBuilder sb = new StringBuilder();
-            for (byte x : md.digest(cert)) {
-                sb.append(String.format("%02x", x));
+        } catch (Throwable ignored) {
+        }
+        try {
+            addDigests(out, pi.signatures);
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void addDigests(java.util.Set<String> out,
+                                   android.content.pm.Signature[] arr) {
+        if (arr == null) {
+            return;
+        }
+        try {
+            java.security.MessageDigest md =
+                    java.security.MessageDigest.getInstance("SHA-256");
+            for (android.content.pm.Signature sig : arr) {
+                if (sig == null) {
+                    continue;
+                }
+                byte[] d = md.digest(sig.toByteArray());
+                StringBuilder sb = new StringBuilder();
+                for (byte x : d) {
+                    sb.append(String.format("%02x", x));
+                }
+                out.add(sb.toString());
             }
-            return sb.toString();
-        } catch (Throwable e) {
-            return "";
+        } catch (Throwable ignored) {
         }
     }
 
