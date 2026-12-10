@@ -481,6 +481,20 @@
                 android:text="同时禁用 USB 调试（断电一样的保护；一旦开启 adb 就连不上，要恢复只能在本页点「撤销全部限制」）"
                 android:textSize="13sp" />
 
+            <CheckBox
+                android:id="@+id/priv_restrict_wifi"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="禁止修改 Wi-Fi（防断网；默认不勾。勾了以后换网络要先「撤销全部限制」）"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/priv_idle_return"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="长时间没人操作时自动回到叫号器（默认不勾）"
+                android:textSize="13sp" />
+
             <Button
                 android:id="@+id/priv_unlock_once"
                 style="@style/BtnGhost"

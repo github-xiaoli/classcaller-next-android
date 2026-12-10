@@ -483,6 +483,9 @@ public final class Protect {
         // 「封通知栏下拉」：默认**不封**（setStatusBarDisabled 的效果是
         // 通知栏图标还在、但拉不下来，很容易被当成故障）。
         boolean statusBarBlock = opt.optBoolean("statusBarBlock", false);
+        // 禁止修改 Wi-Fi（no_config_wifi）：默认不生效，只有显式勾选才加。
+        // 这是 API 28 上唯一能挡住"改 Wi-Fi 配置"的官方限制项。
+        boolean restrictWifi = opt.optBoolean("restrictWifi", false);
 
         JSONObject out = new JSONObject();
         JSONObject done = new JSONObject();
@@ -498,6 +501,9 @@ public final class Protect {
 
             if (doRestrictions) {
                 for (String[] r : RESTRICTIONS) {
+                    if (UserManager.DISALLOW_CONFIG_WIFI.equals(r[1]) && !restrictWifi) {
+                        continue;                  // 没勾就跳过，避免锁住老师换网络
+                    }
                     try {
                         dpm.addUserRestriction(admin, r[1]);
                         done.put(r[0], true);
@@ -641,6 +647,19 @@ public final class Protect {
                 } catch (Throwable e) {
                     failed.put("关闭飞行模式：" + e.getMessage());
                 }
+            }
+            // 探针：设备所有者到底能不能改无障碍开关？（把当前值原样写回，不改变状态）
+            try {
+                String cur = Settings.Secure.getString(ctx.getContentResolver(),
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                dpm.setSecureSetting(admin, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        cur == null ? "" : cur);
+                done.put("探针_无障碍", "可以写（DO 能开无障碍）");
+                com.xiaoli.xhzx.classcaller.core.Store.get(ctx).log("priv.probe", "无障碍探针：DO **可以** 写 enabled_accessibility_services");
+            } catch (Throwable e) {
+                failed.put("探针_无障碍：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                com.xiaoli.xhzx.classcaller.core.Store.get(ctx).log("priv.probe", "无障碍探针：DO **不能** 写 —— "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
             out.put("ok", true);
             out.put("done", done);

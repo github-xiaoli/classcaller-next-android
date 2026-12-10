@@ -65,6 +65,9 @@ public final class Cfg {
         d.put("signal_url", "wss://signal.xhzx.qzz.io");
         d.put("remote_url", "https://classcaller.xhzx.qzz.io");   // 新版遥控页（Pages: classcaller-next）
         d.put("p2p_enabled", true);
+        // 长时间没人操作 → 自动回到叫号器（默认关；分钟数）
+        d.put("idle_return", false);
+        d.put("idle_return_min", 5);
         // ---------- 监控（摄像头） ----------
         d.put("camera_index", 0);
         d.put("camera_quality", "standard");
