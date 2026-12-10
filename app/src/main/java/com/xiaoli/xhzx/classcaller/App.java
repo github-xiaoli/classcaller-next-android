@@ -33,5 +33,17 @@ public class App extends Application {
         }
         CrashLog.install(this);
         Core.ensure(this);
+        // Wi-Fi 看护放在这里：Core.start() 只在开机/更新时跑，
+        // 正常启动走 MainActivity 流程，放那里会漏掉（实测确实漏了）。
+        try {
+            com.xiaoli.xhzx.classcaller.core.WifiGuard.start(this);
+        } catch (Throwable e) {
+            android.util.Log.w("App", "Wi-Fi 看护启动失败", e);
+        }
+        try {
+            com.xiaoli.xhzx.classcaller.core.IdleReturn.start(this);
+        } catch (Throwable e) {
+            android.util.Log.w("App", "空闲回落启动失败", e);
+        }
     }
 }

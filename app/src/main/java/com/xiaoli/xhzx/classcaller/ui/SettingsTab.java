@@ -924,6 +924,20 @@ public class SettingsTab {
             opt.put("statusBarBlock", sb != null && sb.isChecked());
             android.widget.CheckBox kd = (android.widget.CheckBox) root.findViewById(R.id.priv_kiosk_device);
             opt.put("kioskDevice", kd != null && kd.isChecked());
+            // 禁止修改 Wi-Fi（防断网）——API 28 上唯一能挡住"改网络"的官方限制
+            android.widget.CheckBox rw = (android.widget.CheckBox) root.findViewById(R.id.priv_restrict_wifi);
+            opt.put("restrictWifi", rw != null && rw.isChecked());
+            // 长时间没人操作 → 自动回到叫号器（L1 空闲回落）
+            android.widget.CheckBox ir = (android.widget.CheckBox) root.findViewById(R.id.priv_idle_return);
+            if (ir != null) {
+                try {
+                    java.util.Map<String, Object> p2 =
+                            new java.util.HashMap<String, Object>();
+                    p2.put("idle_return", ir.isChecked());
+                    Cfg.get(a).update(p2);
+                } catch (Exception ignored) {
+                }
+            }
         } catch (Exception ignored) {
         }
         JSONObject cfgPatch = new JSONObject();

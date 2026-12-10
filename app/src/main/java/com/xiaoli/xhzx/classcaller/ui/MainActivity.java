@@ -271,6 +271,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        com.xiaoli.xhzx.classcaller.core.IdleReturn.onForeground();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        com.xiaoli.xhzx.classcaller.core.IdleReturn.onBackground();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         registerRestartReceiver();

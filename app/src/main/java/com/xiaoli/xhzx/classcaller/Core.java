@@ -109,6 +109,11 @@ public final class Core {
             Log.w(TAG, "网络检测启动失败", e);
         }
         try {
+            com.xiaoli.xhzx.classcaller.core.WifiGuard.start(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "Wi-Fi 看护启动失败", e);
+        }
+        try {
             if (Cfg.get(app).bool("p2p_enabled")) {
                 com.xiaoli.xhzx.classcaller.net.RtcHost.get(app).start();
             }
