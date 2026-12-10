@@ -1,8 +1,8 @@
 {
-  "version": "0.2.33",
+  "version": "0.2.36",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.33/ClassCaller-Android-v0.2.33-release.apk",
-  "size": 15779917,
-  "notes": "空闲时钟时下方文字固定「等待叫号…」；撤销全部限制改为走 Dhizuku 直连通道（修静默失败）；新增远程 priv.clear；文本消息绿色滚动、老师名只存浏览器。",
-  "sha256": "5a4c91dc9849fd250f65929f61e15e9fc27dd48e7f2a684786b3cd108d575dc6"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.36/ClassCaller-Android-v0.2.36-release.apk",
+  "size": 15887007,
+  "notes": "跑马灯字号放大到 76sp、长消息完整滚动不再省略；消息滚动与空闲时钟时长改为 10 分钟；叫号后只清学号、备注保留；文本消息发送后保留输入框，重复发送相同内容会二次确认；长时间无人操作自动回到叫号器；Wi-Fi 被关闭后自动恢复；新增 P2P 看门狗（主机停了自动拉起）与重连指数退避；班级监控支持 0/90/180/270 旋转；「听」「讲」合并为两个按钮，结束对讲自动恢复听；网站与安卓图标统一且不再依赖字体。",
+  "sha256": "68c980db3109757cddcdab2c2bf658a70d0d47fbd17dae0f12c79a3dc1fe2f0b"
 }
