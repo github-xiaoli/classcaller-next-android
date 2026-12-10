@@ -1,8 +1,8 @@
 {
-  "version": "0.2.36",
+  "version": "0.2.37",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.36/ClassCaller-Android-v0.2.36-release.apk",
-  "size": 15887007,
-  "notes": "跑马灯字号放大到 76sp、长消息完整滚动不再省略；消息滚动与空闲时钟时长改为 10 分钟；叫号后只清学号、备注保留；文本消息发送后保留输入框，重复发送相同内容会二次确认；长时间无人操作自动回到叫号器；Wi-Fi 被关闭后自动恢复；新增 P2P 看门狗（主机停了自动拉起）与重连指数退避；班级监控支持 0/90/180/270 旋转；「听」「讲」合并为两个按钮，结束对讲自动恢复听；网站与安卓图标统一且不再依赖字体。",
-  "sha256": "68c980db3109757cddcdab2c2bf658a70d0d47fbd17dae0f12c79a3dc1fe2f0b"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.37/ClassCaller-Android-v0.2.37-release.apk",
+  "size": 15887183,
+  "notes": "修复「更新包签名与当前 App 不一致，已拒绝安装」的误判：签名改为多来源取全集比对，读不到更新包签名时不再自行拒绝、交给系统安装器判断，日志会打印双方完整 SHA-256。其余同 0.2.36：跑马灯 76sp 完整滚动、10 分钟滚动与空闲时钟、叫号只清学号备注保留、消息输入框保留与重复内容二次确认、空闲自动回叫号器、Wi-Fi 自动恢复、P2P 看门狗与重连退避、监控 0/90/180/270 旋转、听/讲双按钮、图标统一。",
+  "sha256": "c003883c6ca156cbcf32d0951b63858a2e4678adf1d0a5895cc781fd1da527e2"
 }
