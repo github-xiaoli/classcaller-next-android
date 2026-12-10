@@ -41,7 +41,7 @@ public final class Cfg {
         // 系统音量拉满后再叠加的增益（dB，0~20）；教室喇叭偏小时调大
         d.put("volume_boost_db", 12);
         d.put("idle_clock_sec", 600);   // 多久没叫号就在学号区显示当前时间（秒），默认 10 分钟
-        d.put("msg_marquee_sec", 60);   // 文本消息在学号区滚动多久（秒），默认 1 分钟
+        d.put("msg_marquee_sec", 600);   // 文本消息在学号区滚动多久（秒），默认 10 分钟
         d.put("volume", 100);
         d.put("tts_engine", "auto");            // auto | edge | system
         d.put("tts_voice", "");                 // 系统 TTS 的发音人（"名/语言" 形式）
@@ -227,6 +227,13 @@ public final class Cfg {
                 } else if ("camera_index".equals(key)) {
                     lo = 0;
                     hi = 9;
+                } else if ("msg_marquee_sec".equals(key) || "idle_clock_sec".equals(key)) {
+                    // 时间类配置：默认上限 100 会把 600 秒（10 分钟）夹成 100，单独放开
+                    lo = 0;
+                    hi = 7200;
+                } else if ("idle_return_min".equals(key)) {
+                    lo = 1;
+                    hi = 120;
                 }
                 if (iv < lo) {
                     iv = lo;

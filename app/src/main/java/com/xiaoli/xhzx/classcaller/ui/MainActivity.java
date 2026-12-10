@@ -720,7 +720,25 @@ public class MainActivity extends Activity {
             mainSeven.setVisibility(View.GONE);
         }
         mainMsgMarquee.setVisibility(View.VISIBLE);
+        // singleLine=true 会给 END 省略号（长消息被截成「…」）——这里显式关掉，
+        // 并按完整文本宽度测量，保证整条消息都能滚出来。
+        mainMsgMarquee.setSingleLine(false);
+        mainMsgMarquee.setEllipsize(null);
+        mainMsgMarquee.setHorizontallyScrolling(true);
+        mainMsgMarquee.setMaxLines(1);
         mainMsgMarquee.setText(t);
+        mainMsgMarquee.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int fullW = Math.max(mainMsgMarquee.getMeasuredWidth(),
+                (int) Math.ceil(mainMsgMarquee.getPaint().measureText(t)) + 8);
+        // 关键：不能用 setWidth（父 FrameLayout 用 AT_MOST 测量会把它夹回屏幕宽度，
+        // 于是尾部永远滚不出来 = 看起来"被截断"）。直接给一个超出父容器的宽度。
+        android.widget.FrameLayout.LayoutParams mlp =
+                new android.widget.FrameLayout.LayoutParams(fullW,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.gravity = android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.LEFT;
+        mainMsgMarquee.setLayoutParams(mlp);
         startMarqueeAnim();
     }
 
