@@ -648,19 +648,16 @@ public final class Protect {
                     failed.put("关闭飞行模式：" + e.getMessage());
                 }
             }
-            // 探针：设备所有者到底能不能改无障碍开关？（把当前值原样写回，不改变状态）
-            try {
-                String cur = Settings.Secure.getString(ctx.getContentResolver(),
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-                dpm.setSecureSetting(admin, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                        cur == null ? "" : cur);
-                done.put("探针_无障碍", "可以写（DO 能开无障碍）");
-                com.xiaoli.xhzx.classcaller.core.Store.get(ctx).log("priv.probe", "无障碍探针：DO **可以** 写 enabled_accessibility_services");
-            } catch (Throwable e) {
-                failed.put("探针_无障碍：" + e.getClass().getSimpleName() + ": " + e.getMessage());
-                com.xiaoli.xhzx.classcaller.core.Store.get(ctx).log("priv.probe", "无障碍探针：DO **不能** 写 —— "
-                        + e.getClass().getSimpleName() + ": " + e.getMessage());
-            }
+            // 结论（2026-12-10 真机实测，荣耀 V10 / EMUI 9.1 / API 28）：
+            // 设备所有者**不能**程序化开启无障碍服务 —— dpm.setSecureSetting 写
+            // enabled_accessibility_services 会抛：
+            //   SecurityException: Permission denial:
+            //   Device owners cannot update enabled_accessibility_services
+            // 和 accelerometer_rotation 同一个白名单机制。所以「空闲检测」只能用
+            // 不需要无障碍的 L1 方案（见 core/IdleReturn.java）；
+            // 要用无障碍语义事件（L2）只能装机时 adb 一次性开启：
+            //   adb shell settings put secure enabled_accessibility_services <pkg>/<pkg>.core.IdleA11yService
+            //   adb shell settings put secure accessibility_enabled 1
             out.put("ok", true);
             out.put("done", done);
             out.put("failed", failed);
