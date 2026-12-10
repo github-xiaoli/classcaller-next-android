@@ -129,8 +129,8 @@
       // 叫完一位就把「这次输入」整组清掉：学号 + 备注 + 当前叫号显示，
       // 否则下一位会把上一位的备注一起带出去。
       resetDraft();
-      const noteEl = $("note");
-      if (noteEl) noteEl.value = "";
+      // 注意：备注（note）**不自动清空** —— 老师常常连续用同一个备注（例如「到办公室」），
+      // 每次叫号都清掉反而要重打。学号清空就够了。
       loadCalls();
     } catch (e) {
       if (e.code === "duplicate" && !force) {
@@ -145,20 +145,27 @@
     }
   }
 
+  let lastMsgText = "";
+
   async function sendMessage() {
     const box = $("msg-text");
     const btn = $("btn-send-msg");
     const text = (box.value || "").trim();
     if (!text) { toast("请输入消息内容"); return; }
-    // 先清空再发：老师这边的浏览器上 RPC 偶尔回得慢，等回复再清会有「发了但框里还留着」的错觉，
-    // 用户再点一次就报错。失败了再把内容放回去。
-    box.value = "";
+    // 连续两次发一样的内容，多半是误点或忘了改——给个确认，避免重复播报
+    if (text === lastMsgText) {
+      if (!confirm("这次的内容和上次发送的完全一样：\n\n" + text + "\n\n还要再发一次吗？")) {
+        return;
+      }
+    }
+    // 发送后**不清空**输入框：老师经常把同一条消息重复发几次（或改一两个字再发），
+    // 清掉反而要重打。重复发送相同内容时会先弹确认（见上面 lastMsgText 判断）。
     if (btn) btn.disabled = true;
     try {
       await api("message.send", { text: text, teacher: state.teacher });
+      lastMsgText = text;
       toast("消息已发送，叫号器将语音读出");
     } catch (e) {
-      box.value = text;
       toast("发送失败：" + e.message);
     } finally {
       if (btn) btn.disabled = false;
