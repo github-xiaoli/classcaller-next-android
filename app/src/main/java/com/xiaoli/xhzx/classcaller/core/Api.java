@@ -278,6 +278,15 @@ public final class Api {
                 o.put("name", nm);
                 return o;
             }
+            if ("rec.clear".equals(c)) {
+                // 清空录制文件：all / event / lesson / ring
+                String kind = p.optString("kind", "all");
+                int n = Rec.get(ctx).clearFiles(kind);
+                Store.get().log("rec.del", "清空 " + kind + "：删除 " + n + " 个文件");
+                JSONObject o = new JSONObject();
+                o.put("deleted", n);
+                return o;
+            }
             if ("rec.export".equals(c)) {
                 JSONObject o = new JSONObject();
                 o.put("path", Rec.get(ctx).export(p.optString("kind", "event"),

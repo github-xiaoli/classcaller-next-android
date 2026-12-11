@@ -192,6 +192,219 @@ final class Mux {
         if (segDone == 0) {
             throw new IllegalStateException("所有分段都读不出样本");
         }
-        Log.i(TAG, "合并完成：段=" + segDone + " → " + out.getName() + " " + out.length() + "B");
+        long before = out.length();
+        boolean fast = faststart(out);
+        Log.i(TAG, "合并完成：段=" + segDone + " faststart=" + fast
+                + " " + before + "B → " + out.length() + "B " + out.getName());
+    }
+
+
+    /**
+     * 把 moov 从文件末尾搬到前面（faststart）。
+     *
+     * <p>{@link MediaMuxer} 总是把 moov 写在最后，浏览器必须先拿到整个文件才知道时长，
+     * 6 分钟的事故录像（100MB+）在网页里就永远转圈。这里重排成 ftyp + moov + mdat，
+     * 并按位移修正 stco/co64 里的绝对偏移，浏览器一连上就能拿到元数据、支持拖动。
+     *
+     * @return 是否成功；失败时原文件保持不变
+     */
+    static boolean faststart(File f) {
+        File tmp = new File(f.getAbsolutePath() + ".faststart");
+        java.io.RandomAccessFile in = null;
+        java.io.RandomAccessFile out = null;
+        try {
+            in = new java.io.RandomAccessFile(f, "r");
+            long total = in.length();
+            // 1) 扫顶层 box
+            long off = 0;
+            long moovStart = -1, moovEnd = -1;
+            ArrayList<long[]> mdats = new ArrayList<long[]>();
+            long ftypStart = -1, ftypEnd = -1;
+            while (off + 8 <= total) {
+                in.seek(off);
+                int s32 = in.readInt();
+                byte[] tb = new byte[4];
+                in.readFully(tb);
+                String type = new String(tb, "ISO-8859-1");
+                long size = s32 & 0xFFFFFFFFL;
+                long hdr = 8;
+                if (size == 1) {
+                    size = in.readLong();
+                    hdr = 16;
+                } else if (size == 0) {
+                    size = total - off;      // 一直到文件尾
+                }
+                if (size < hdr || off + size > total) {
+                    return false;
+                }
+                if ("ftyp".equals(type)) {
+                    ftypStart = off;
+                    ftypEnd = off + size;
+                } else if ("moov".equals(type)) {
+                    moovStart = off;
+                    moovEnd = off + size;
+                } else if ("mdat".equals(type)) {
+                    mdats.add(new long[]{off, off + size});
+                }
+                off += size;
+            }
+            if (moovStart < 0 || moovEnd <= moovStart || mdats.isEmpty()) {
+                return false;
+            }
+            // 已经在前面就不用动
+            if (moovStart < mdats.get(0)[0]) {
+                return true;
+            }
+
+            // 2) 读 moov 到内存并修正 stco/co64
+            int moovLen = (int) (moovEnd - moovStart);
+            byte[] moov = new byte[moovLen];
+            in.seek(moovStart);
+            in.readFully(moov);
+
+            long oldFirstMdat = mdats.get(0)[0];
+            long ftypLen = ftypStart >= 0 ? (ftypEnd - ftypStart) : 0;
+            long newFirstMdat = ftypLen + moovLen;          // 新布局里 mdat 的起点
+            long delta = newFirstMdat - oldFirstMdat;
+
+            fixChunkOffsets(moov, delta);
+
+            // 3) 写新文件：ftyp + moov + 各 mdat
+            out = new java.io.RandomAccessFile(tmp, "rw");
+            byte[] buf = new byte[256 * 1024];
+            if (ftypLen > 0) {
+                in.seek(ftypStart);
+                long left = ftypLen;
+                while (left > 0) {
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                    if (n <= 0) {
+                        break;
+                    }
+                    out.write(buf, 0, n);
+                    left -= n;
+                }
+            }
+            out.write(moov);
+            for (long[] m : mdats) {
+                in.seek(m[0]);
+                long left = m[1] - m[0];
+                while (left > 0) {
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                    if (n <= 0) {
+                        break;
+                    }
+                    out.write(buf, 0, n);
+                    left -= n;
+                }
+            }
+            out.close();
+            out = null;
+            in.close();
+            in = null;
+
+            // 4) 替换
+            if (!tmp.renameTo(f)) {
+                // 某些文件系统不允许覆盖重命名，退一步：删了再改名
+                if (!f.delete() || !tmp.renameTo(f)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "faststart 失败：" + e.getMessage(), e);
+            return false;
+        } finally {
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Throwable ignored) {
+            }
+            if (tmp.exists() && f.exists() && tmp.length() > 0 && tmp.length() != f.length()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
+    }
+
+    /** 递归找出 moov 里所有 stco / co64，按 delta 修正块偏移。 */
+    private static void fixChunkOffsets(byte[] b, long delta) {
+        walkFix(b, 0, b.length, delta);
+    }
+
+    private static void walkFix(byte[] b, int start, int end, long delta) {
+        int i = start;
+        while (i + 8 <= end) {
+            long size = ((long) (b[i] & 0xFF) << 24) | ((b[i + 1] & 0xFF) << 16)
+                    | ((b[i + 2] & 0xFF) << 8) | (b[i + 3] & 0xFF);
+            String type = new String(b, i + 4, 4, java.nio.charset.Charset.forName("ISO-8859-1"));
+            int hdr = 8;
+            if (size == 1) {
+                if (i + 16 > end) {
+                    return;
+                }
+                size = 0;
+                for (int k = 0; k < 8; k++) {
+                    size = (size << 8) | (b[i + 8 + k] & 0xFF);
+                }
+                hdr = 16;
+            }
+            if (size < hdr || i + size > end) {
+                return;
+            }
+            int cs = i + hdr;
+            int ce = (int) (i + size);
+            if ("stco".equals(type)) {
+                int n = readInt(b, cs + 4);
+                for (int k = 0; k < n; k++) {
+                    int p = cs + 8 + k * 4;
+                    if (p + 4 > ce) {
+                        break;
+                    }
+                    long v = readInt(b, p) & 0xFFFFFFFFL;
+                    writeInt(b, p, (int) (v + delta));
+                }
+            } else if ("co64".equals(type)) {
+                int n = readInt(b, cs + 4);
+                for (int k = 0; k < n; k++) {
+                    int p = cs + 8 + k * 8;
+                    if (p + 8 > ce) {
+                        break;
+                    }
+                    long v = 0;
+                    for (int q = 0; q < 8; q++) {
+                        v = (v << 8) | (b[p + q] & 0xFF);
+                    }
+                    v += delta;
+                    for (int q = 7; q >= 0; q--) {
+                        b[p + q] = (byte) (v & 0xFF);
+                        v >>= 8;
+                    }
+                }
+            } else if ("moov".equals(type) || "trak".equals(type) || "mdia".equals(type)
+                    || "minf".equals(type) || "stbl".equals(type) || "edts".equals(type)
+                    || "udta".equals(type)) {
+                walkFix(b, cs, ce, delta);
+            }
+            i += size;
+        }
+    }
+
+    private static int readInt(byte[] b, int p) {
+        return ((b[p] & 0xFF) << 24) | ((b[p + 1] & 0xFF) << 16)
+                | ((b[p + 2] & 0xFF) << 8) | (b[p + 3] & 0xFF);
+    }
+
+    private static void writeInt(byte[] b, int p, int v) {
+        b[p] = (byte) (v >>> 24);
+        b[p + 1] = (byte) (v >>> 16);
+        b[p + 2] = (byte) (v >>> 8);
+        b[p + 3] = (byte) v;
     }
 }

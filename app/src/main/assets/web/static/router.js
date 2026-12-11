@@ -12,6 +12,7 @@ const CC_PAGE_TITLES = {
   logs: "运行日志",
   devices: "设备管理",
   settings: "设置",
+  rec: "录制与回放",
 };
 const CC_PAGE_PATHS = {
   index: "/",
@@ -22,6 +23,7 @@ const CC_PAGE_PATHS = {
   logs: "/logs",
   devices: "/devices",
   settings: "/settings/personal",
+  rec: "/rec",
 };
 const CC_PAGEDEFS = {};
 let ccCurrent = null;

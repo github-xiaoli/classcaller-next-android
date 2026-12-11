@@ -1110,6 +1110,50 @@ public final class Rec {
     }
 
     /** 从事件/录播课索引里删掉一条（删文件后调用，避免列表里留死条目）。 */
+    /** 清空录制文件（kind: all / event / lesson / ring）。返回删除的文件数。 */
+    public int clearFiles(String kind) {
+        int n = 0;
+        boolean doEvent = "all".equals(kind) || "event".equals(kind);
+        boolean doLesson = "all".equals(kind) || "lesson".equals(kind);
+        boolean doRing = "all".equals(kind) || "ring".equals(kind);
+        if (doEvent) {
+            n += wipeDir(eventDir, false);
+        }
+        if (doLesson) {
+            n += wipeDir(lessonDir, false);
+        }
+        if (doRing) {
+            synchronized (segs) {
+                for (Seg s : segs) {
+                    if (s.file != curSeg) {
+                        //noinspection ResultOfMethodCallIgnored
+                        s.file.delete();
+                    }
+                }
+                segs.clear();
+            }
+            n += wipeDir(ringDir, true);
+        }
+        return n;
+    }
+
+    private int wipeDir(File dir, boolean keepCurrent) {
+        int n = 0;
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return 0;
+        }
+        for (File f : fs) {
+            if (keepCurrent && f == curSeg) {
+                continue;
+            }
+            if (f.isFile() && f.delete()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     public void removeFromIndex(String kind, String name) {
         try {
             File dir = "lesson".equals(kind) ? lessonDir : eventDir;

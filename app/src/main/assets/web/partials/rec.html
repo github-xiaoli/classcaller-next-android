@@ -1,0 +1,119 @@
+<!-- cc-main-class: page-wrap -->
+<!-- 录制与回放：页面骨架与其它页面保持一致（panel / btn / hint / empty / table） -->
+
+  <section class="panel">
+    <div class="row-between">
+      <div>
+        <h3 class="panel-title">录制状态</h3>
+        <div id="rec-status-line" class="hint">正在读取…</div>
+      </div>
+      <div class="rec-actions">
+        <button id="rec-btn-toggle" class="btn primary">开启录制</button>
+        <button id="rec-btn-snap" class="btn ghost">立即存一段（手动）</button>
+      </div>
+    </div>
+    <div id="rec-msg"></div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">录制设置</h3>
+    <div class="rec-grid">
+      <label class="rec-field">
+        <span>视频码率（越高越清晰，越占空间）</span>
+        <input id="rec-bps" type="range" min="400000" max="4000000" step="100000">
+        <em id="rec-bps-label">—</em>
+      </label>
+      <label class="rec-field">
+        <span>录制帧率（1~30）</span>
+        <input id="rec-fps" type="number" min="1" max="30">
+      </label>
+      <label class="rec-field">
+        <span>分段秒数（2~30，越短越抗断电）</span>
+        <input id="rec-seg" type="number" min="2" max="30">
+      </label>
+      <label class="rec-field">
+        <span>连续录像保留天数（0 = 只保留 3 分钟环形缓冲）</span>
+        <input id="rec-cont" type="number" min="0" max="30">
+      </label>
+    </div>
+    <p class="hint" id="rec-est">存储估算：—</p>
+    <button id="rec-btn-save" class="btn primary">保存录制设置</button>
+    <div id="rec-set-msg"></div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">事故录像</h3>
+    <div class="rec-checks">
+      <label><input id="rec-cb-sound" type="checkbox"> 异常声响</label>
+      <label><input id="rec-cb-motion" type="checkbox"> 画面突变</label>
+      <label><input id="rec-cb-power" type="checkbox"> 断电警报</label>
+      <label><input id="rec-cb-audio" type="checkbox"> 录声音</label>
+    </div>
+    <div class="rec-grid">
+      <label class="rec-field">
+        <span>灵敏度</span>
+        <input id="rec-sens" type="range" min="0" max="2" step="1">
+        <em id="rec-sens-label">中等</em>
+      </label>
+      <label class="rec-field">
+        <span>事故片段保留天数</span>
+        <input id="rec-keep" type="number" min="0" max="3650">
+      </label>
+    </div>
+    <button id="rec-btn-inc-save" class="btn primary">保存事故录像设置</button>
+    <div id="rec-inc-msg"></div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">管理密码</h3>
+    <p class="hint" id="rec-pwd-hint">—</p>
+    <div class="rec-grid">
+      <label class="rec-field">
+        <span>进入设置 / 解除限制 共用这一个密码</span>
+        <input id="rec-pwd" type="password" inputmode="numeric" placeholder="4~6 位数字（留空=不设密码）">
+      </label>
+    </div>
+    <button id="rec-btn-pwd" class="btn primary">保存密码</button>
+    <button id="rec-btn-pwd-reset" class="btn danger">重置密码（会静默录一段）</button>
+    <div id="rec-pwd-msg"></div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">事故片段</h3>
+    <div class="rec-toolbar">
+      <label class="hint"><input id="rec-ev-all" type="checkbox"> 全选</label>
+      <button id="rec-ev-del" class="btn danger">删除选中</button>
+      <button id="rec-ev-refresh" class="btn ghost">刷新</button>
+      <span class="hint" id="rec-ev-count"></span>
+    </div>
+    <table class="fs-table">
+      <thead><tr><th></th><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead>
+      <tbody id="rec-ev-body"></tbody>
+    </table>
+    <div id="rec-ev-empty" class="empty">还没有事故片段</div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">录播课</h3>
+    <div class="rec-toolbar">
+      <input id="rec-lesson-name" placeholder="课程名称（可留空）">
+      <button id="rec-btn-lesson" class="btn primary">开始录课</button>
+      <label class="hint"><input id="rec-ls-all" type="checkbox"> 全选</label>
+      <button id="rec-ls-del" class="btn danger">删除选中</button>
+    </div>
+    <table class="fs-table">
+      <thead><tr><th></th><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead>
+      <tbody id="rec-ls-body"></tbody>
+    </table>
+    <div id="rec-ls-empty" class="empty">还没有录播课</div>
+  </section>
+
+  <section class="panel">
+    <h3 class="panel-title">最近分段（3 分钟环形缓冲）</h3>
+    <p class="hint">这一块是"事发前 3 分钟"的来源，循环覆盖，不长期保存。</p>
+    <table class="fs-table">
+      <thead><tr><th>分段</th><th>大小</th><th>操作</th></tr></thead>
+      <tbody id="rec-seg-body"></tbody>
+    </table>
+    <div id="rec-seg-empty" class="empty">还没有分段（未开启录制，或环形窗口还没写出来）</div>
+  </section>
