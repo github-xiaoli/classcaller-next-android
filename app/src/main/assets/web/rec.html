@@ -64,6 +64,10 @@
   <a href="/">← 返回叫号</a>
   <a href="/monitor">监控</a>
   <a href="/settings">设置</a>
+  <button id="btnConnect" hidden
+          style="margin-left:auto;background:#1d4ed8;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer">
+    连接设备
+  </button>
 </header>
 
 <div class="wrap">
@@ -171,9 +175,9 @@
 
 </div>
 
-<script src="/static/config.js?v=3.4.2"></script>
-<script src="/static/p2p.js?v=3.4.2"></script>
-<script src="/static/cc.js?v=3.4.2"></script>
+<script src="/static/config.js?v=3.4.3"></script>
+<script src="/static/p2p.js?v=3.4.3"></script>
+<script src="/static/cc.js?v=3.4.3"></script>
 <script>
 (function(){
   const $ = (id) => document.getElementById(id);
@@ -481,7 +485,9 @@
 
   /* cc.js 会在所有页面注入“连接设备”面板；本页是独立页，它会被插到错误位置。
      这里只隐藏那个面板（右下角“切换设备”按钮保留，仍可换设备）。 */
+  let hideForeign = true;
   function hideForeignPanels() {
+    if (!hideForeign) return;
     const kids = document.body.children;
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i];
@@ -493,6 +499,22 @@
       }
     }
   }
+  // 远端需要一个入口去选设备：点按钮时停止隐藏，让 cc.js 的面板正常出现
+  const btnConnect = $('btnConnect');
+  if (REMOTE && btnConnect) {
+    btnConnect.hidden = false;
+    btnConnect.onclick = () => {
+      hideForeign = false;
+      hideForeignPanels();
+      if (HAS_CC && typeof CC.connectDialog === 'function') {
+        CC.connectDialog();
+      } else {
+        alert('当前页面无法打开设备选择，请刷新后重试');
+      }
+      setTimeout(() => { hideForeign = true; }, 1500);
+    };
+  }
+
   hideForeignPanels();
   setTimeout(hideForeignPanels, 300);
   setTimeout(hideForeignPanels, 1200);

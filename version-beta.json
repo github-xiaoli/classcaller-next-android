@@ -1,8 +1,8 @@
 {
-  "version": "0.2.37",
+  "version": "0.2.40",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.37/ClassCaller-Android-v0.2.37-release.apk",
-  "size": 15887183,
-  "notes": "修复「更新包签名与当前 App 不一致，已拒绝安装」的误判：签名改为多来源取全集比对，读不到更新包签名时不再自行拒绝、交给系统安装器判断，日志会打印双方完整 SHA-256。其余同 0.2.36：跑马灯 76sp 完整滚动、10 分钟滚动与空闲时钟、叫号只清学号备注保留、消息输入框保留与重复内容二次确认、空闲自动回叫号器、Wi-Fi 自动恢复、P2P 看门狗与重连退避、监控 0/90/180/270 旋转、听/讲双按钮、图标统一。",
-  "sha256": "c003883c6ca156cbcf32d0951b63858a2e4678adf1d0a5895cc781fd1da527e2"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.40/ClassCaller-Android-v0.2.40-release.apk",
+  "size": 15945582,
+  "notes": "新增录制能力：3 分钟环形缓冲连续录像、事故定格（声响/画面突变/断电/异常退出/切后台）前后各 3 分钟合并成 MP4、录播课录制、断电语音警报 3 次+全屏告警+网页红色横幅、存储估算与码率设置、三路导出（网页播放/下载/相册）。设置改为二级菜单分类页；进设置与解除限制共用同一个管理密码（可重置，重置会静默录一段）。网页 /rec 支持本机与远端（P2P 分块拉取播放与下载）。开机软性拉回前台（非 Kiosk）；摄像头看门狗自动重开预览。",
+  "sha256": "27c54b4263e9d709435db4bd7110c101a346a038a243d6599da99961482536b7"
 }
