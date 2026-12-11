@@ -654,3 +654,6 @@ function devices() {
     forgetDevice, mountSwitchButton, st_hostname,
   };
 })();
+
+/* 方便其它脚本用 window.CC 探测（const 声明不会自动挂到 window） */
+try { window.CC = CC; } catch (e) {}

@@ -58,7 +58,7 @@
   .tag.lesson{background:#dcfce7;color:#166534}
 </style>
 </head>
-<body>
+<body data-page="rec">
 <header>
   <h1>录制与回放</h1>
   <a href="/">← 返回叫号</a>
@@ -171,9 +171,9 @@
 
 </div>
 
-<script src="/static/config.js?v=3.4.0"></script>
-<script src="/static/p2p.js?v=3.4.0"></script>
-<script src="/static/cc.js?v=3.4.0"></script>
+<script src="/static/config.js?v=3.4.2"></script>
+<script src="/static/p2p.js?v=3.4.2"></script>
+<script src="/static/cc.js?v=3.4.2"></script>
 <script>
 (function(){
   const $ = (id) => document.getElementById(id);
@@ -203,11 +203,14 @@
     return '<span class="tag">事件</span>';
   }
 
-  const REMOTE = !!(window.CC && CC.remote);
+  // 注意：cc.js 里是 `const CC = ...`，不会挂到 window 上，
+  // 所以这里必须用 typeof 判断裸标识符（写 window.CC 永远拿不到）。
+  const HAS_CC = (typeof CC !== "undefined") && CC && (typeof CC.api === "function");
+  const REMOTE = HAS_CC && !!CC.remote;
 
   async function rpc(cmd, payload){
     // 远端（Pages 打开、经 P2P 连设备）走 CC.api；本机（设备自己的 8848）走 HTTP
-    if (window.CC && CC.api) {
+    if (HAS_CC) {
       return await CC.api(cmd, payload || {});
     }
     const r = await fetch('/api/rpc', {
@@ -216,7 +219,10 @@
       credentials: 'same-origin',
       body: JSON.stringify({cmd: cmd, payload: payload || {}})
     });
-    const j = await r.json();
+    let j = {};
+    try { j = await r.json(); } catch (e) {
+      throw new Error("设备没有返回数据（可能需要先在页面里连接设备）");
+    }
     if (j && j.error) throw new Error(j.error.message || j.error);
     return j.data || j;
   }
@@ -472,6 +478,25 @@
     }
     refresh();
   };
+
+  /* cc.js 会在所有页面注入“连接设备”面板；本页是独立页，它会被插到错误位置。
+     这里只隐藏那个面板（右下角“切换设备”按钮保留，仍可换设备）。 */
+  function hideForeignPanels() {
+    const kids = document.body.children;
+    for (let i = 0; i < kids.length; i++) {
+      const el = kids[i];
+      if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+      if (el.classList && (el.classList.contains('wrap') || el.tagName === 'HEADER')) continue;
+      const txt = el.textContent || '';
+      if (txt.indexOf('连接设备') >= 0 || txt.indexOf('已连上') >= 0 || txt.indexOf('添加设备') >= 0) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+      }
+    }
+  }
+  hideForeignPanels();
+  setTimeout(hideForeignPanels, 300);
+  setTimeout(hideForeignPanels, 1200);
+  setTimeout(hideForeignPanels, 2500);
 
   refresh();
   setInterval(refresh, 5000);
