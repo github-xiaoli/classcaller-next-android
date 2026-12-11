@@ -88,7 +88,8 @@ public final class Cfg {
         d.put("beta_channel", false);   // 内测开关
 
         // ---------- 录制（监控录像 / 事故录像 / 录播课） ----------
-        d.put("rec_on", false);              // 是否开启常开环形缓冲（默认关，老师自己开）
+        d.put("rec_on", false);
+        d.put("rec_audio", true);            // 是否把声音录进 MP4              // 是否开启常开环形缓冲（默认关，老师自己开）
         d.put("rec_bps", 1200000);           // 视频码率（bps），1.2Mbps ≈ 0.54GB/小时
         d.put("rec_fps", 10);                // 录制帧率（低帧率省空间）
         d.put("rec_seg_sec", 5);             // 分段长度（秒），越短越抗断电
@@ -102,8 +103,11 @@ public final class Cfg {
         d.put("rec_sound_threshold", 70);    // 异常声响阈值（0~100）
         d.put("rec_motion_on", true);        // 画面突变触发
         d.put("rec_power_alarm", true);      // 断电警报（默认开）
+        d.put("rec_bg_event", true);         // 切到后台也按事故录像（默认开）
+        d.put("boot_show_ui", true);         // 开机/解锁后把叫号界面软性拉回前台
+        // 管理密码：进入设置、解除限制 共用同一个（空 = 不设密码）
+        d.put("admin_pwd", "");
         d.put("rec_unlocked", false);        // 是否已经被「解除限制」（解除后不自动拉起）
-        d.put("rec_unlock_pwd", "");         // 「解除限制」密码，空=无密码
         d.put("rec_unlock_notice", true);    // 网页端是否提示设备被解除限制
         d.put("lan_token", "");
         d.put("write_settings_asked", false);   // 是否已经引导过「修改系统设置」授权          // 局域网登录用的 Cookie，存起来重启后仍有效
@@ -299,6 +303,33 @@ public final class Cfg {
     }
 
     // ------------------------------------------------------------- access
+    /** 统一的管理密码；兼容旧版本留下的 settings_pwd / rec_unlock_pwd。 */
+    public static String adminPwd(android.content.Context ctx) {
+        try {
+            Cfg c = get(ctx);
+            String v = c.str("admin_pwd");
+            if (v != null && v.trim().length() > 0) {
+                return v.trim();
+            }
+            String old = c.str("rec_unlock_pwd");
+            if (old == null || old.trim().length() == 0) {
+                old = c.str("settings_pwd");
+            }
+            return old == null ? "" : old.trim();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** 写入管理密码（同时清掉旧键，避免以后又冒出来）。 */
+    public static void setAdminPwd(android.content.Context ctx, String pwd) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+        m.put("admin_pwd", pwd == null ? "" : pwd.trim());
+        m.put("rec_unlock_pwd", "");
+        m.put("settings_pwd", "");
+        get(ctx).update(m);
+    }
+
     public Object get(String key) {
         synchronized (lock) {
             Object v = data.get(key);

@@ -43,9 +43,34 @@ def prepare() -> None:
                    check=True)
     n = sum(len(files) for _d, _s, files in os.walk(OUT))
     print("远端版产物：%s（%d 个文件）" % (OUT, n))
+    strip_device_only(OUT)
     copy_version_json(OUT)
     bump_asset_version(OUT)
 
+
+
+def strip_device_only(out: str) -> None:
+    """录制页只在手机本机（8848）提供，远端 Pages 上不能有它。
+
+    - 删掉 rec.html（远端拿不到设备上的录像文件，点进去必然 404）
+    - 顺便把其它页面里指向 /rec 的入口去掉，避免老师点出空页面
+    """
+    rec = os.path.join(out, "rec.html")
+    if os.path.exists(rec):
+        os.remove(rec)
+
+    import re
+    for name in ("index.html", "settings.html", "monitor.html", "roster.html", "logs.html"):
+        f = os.path.join(out, name)
+        if not os.path.exists(f):
+            continue
+        with open(f, encoding="utf-8") as fh:
+            s = fh.read()
+        new = re.sub(r"\s*<a[^>]*href=\"/rec\"[^>]*>[^<]*</a>", "", s)
+        new = re.sub(r"\s*<div[^>]*>\s*<a[^>]*href=\"/rec\"[^>]*>[^<]*</a>\s*</div>", "", new)
+        if new != s:
+            with open(f, "w", encoding="utf-8", newline="") as fh:
+                fh.write(new)
 
 
 def copy_version_json(out: str) -> None:

@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     private TextView secondaryTitle;
     private FrameLayout secondaryContent;
 
-    private SettingsTab settingsTab;
+    private SettingsMenuTab settingsTab;
     private RosterTab rosterTab;
     private MonitorTab monitorTab;
     private LogsTab logsTab;
@@ -229,7 +229,7 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        showScreen("settings");
+                        askSettingsPassword();
                     }
                 });
         View restartBtn = findViewById(R.id.main_restart_btn);
@@ -478,6 +478,63 @@ public class MainActivity extends Activity {
      * <p>为什么要两道：设备挂在教室墙上/讲台上，误触很常见，
      * 一旦误重启（尤其整机）会打断上课。滑动那一步单点不会触发。
      */
+    /**
+     * 进入设置前的密码校验。
+     *
+     * <p>规则：没设密码 → 直接进；设了密码 → 必须输对。
+     * 对话框下方提供「重置密码」：点了会**清空密码并按事故录像处理**（静默录一段），然后放行。
+     */
+    private void askSettingsPassword() {
+        String pwd = "";
+        try {
+            pwd = Cfg.adminPwd(this);
+        } catch (Throwable ignored) {
+        }
+        if (pwd == null || pwd.trim().length() == 0) {
+            showScreen("settings");
+            return;
+        }
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint("请输入设置密码");
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("需要密码")
+                .setMessage("进入设置需要密码")
+                .setView(et)
+                .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String input = et.getText() == null ? "" : et.getText().toString().trim();
+                        String expect = Cfg.adminPwd(MainActivity.this);
+                        if (expect != null && expect.equals(input)) {
+                            showScreen("settings");
+                        } else {
+                            Ui.toast(MainActivity.this, "密码不正确");
+                        }
+                    }
+                })
+                .setNeutralButton("重置密码", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        try {
+                            Cfg.setAdminPwd(MainActivity.this, "");
+                        } catch (Throwable ignored) {
+                        }
+                        // 重置密码按事故处理：静默录一段
+                        try {
+                            com.xiaoli.xhzx.classcaller.core.Rec.get(MainActivity.this)
+                                    .trigger("settings_reset");
+                        } catch (Throwable ignored) {
+                        }
+                        Ui.toast(MainActivity.this, "密码已重置");
+                        showScreen("settings");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void askRestart() {
         final String[] items = {"重启软件（只重新启动叫号器）", "重启设备（整台平板重启）"};
         try {
@@ -657,7 +714,7 @@ public class MainActivity extends Activity {
             title = "运行日志";
         } else {
             if (settingsTab == null) {
-                settingsTab = new SettingsTab(this);
+                settingsTab = new SettingsMenuTab(this);
             }
             content = settingsTab.view();
             settingsTab.refresh();

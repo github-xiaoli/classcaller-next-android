@@ -181,7 +181,7 @@ def main():
         except Exception:
             pass
 
-    print("\n结果:", "全部通过 ✅" if ok else "有失败项 ❌")
+    print("\n结果:", "全部通过" if ok else "有失败项")
     return 0 if ok else 1
 
 

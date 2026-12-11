@@ -45,6 +45,18 @@ public class App extends Application {
         } catch (Throwable e) {
             android.util.Log.w("App", "空闲回落启动失败", e);
         }
+        // 前台/后台可见性：切后台也按事故处理
+        try {
+            com.xiaoli.xhzx.classcaller.core.AppVisibility.install(this);
+        } catch (Throwable e) {
+            android.util.Log.w("App", "可见性跟踪启动失败", e);
+        }
+        // 开机/更新后软性把界面拉回前台（不用 Kiosk，只 startActivity）
+        try {
+            com.xiaoli.xhzx.classcaller.core.BootLaunch.schedule(this);
+        } catch (Throwable e) {
+            android.util.Log.w("App", "开机拉起安排失败", e);
+        }
         // 录制引擎：常开环形缓冲 + 事故定格。是否真的编码由配置项 rec_on 决定。
         try {
             com.xiaoli.xhzx.classcaller.core.Rec.get(this).start();

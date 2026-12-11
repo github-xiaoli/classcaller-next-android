@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 开机后"软性"把界面拉回前台：Android 10+ 后台启动 Activity 需要悬浮窗权限豁免 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -113,5 +117,13 @@
             android:launchMode="singleTask"
             android:showOnLockScreen="true"
             android:taskAffinity=".alarm" />
+            <activity
+            android:name=".ui.RecSettingsActivity"
+            android:exported="false"
+            android:label="录制设置" />
+            <activity
+            android:name=".ui.SettingsGroupActivity"
+            android:exported="false"
+            android:label="设置" />
     </application>
 </manifest>

@@ -109,10 +109,15 @@ final class Mux {
                     long base = trackOffset.get(outTrack);
                     long lastPts = base;
                     while (true) {
+                        buf.clear();
                         int size = ex.readSampleData(buf, 0);
                         if (size < 0) {
                             break;
                         }
+                        // 必须显式限定 position/limit，否则 MediaMuxer 会报
+                        // "writeSampleData returned an error"，stop() 也失败 → 产物没有 moov
+                        buf.position(0);
+                        buf.limit(size);
                         long pts = ex.getSampleTime();
                         bi.offset = 0;
                         bi.size = size;
@@ -145,7 +150,8 @@ final class Mux {
             if (muxer != null) {
                 try {
                     muxer.stop();
-                } catch (Throwable ignored) {
+                } catch (Throwable e) {
+                    Log.w(TAG, "muxer.stop 失败（产物可能缺 moov）：" + e.getMessage());
                 }
                 try {
                     muxer.release();

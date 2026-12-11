@@ -97,8 +97,11 @@ public class BootReceiver extends BroadcastReceiver {
                 }
             }
             Store.get(context).log("boot.show", "开机自动打开叫号界面");
+            // 系统刚起来时单次拉起常常失败，这里再安排一轮重试（普通 startActivity，非 Kiosk）
+            com.xiaoli.xhzx.classcaller.core.BootLaunch.schedule(context);
         } catch (Throwable e) {
             Store.get(context).log("boot.show", "拉起界面失败（可能被系统限制）：" + e.getMessage());
         }
     }
+
 }

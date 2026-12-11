@@ -83,14 +83,6 @@ public class SettingsTab {
     public SettingsTab(Activity a) {
         this.a = a;
         root = LayoutInflater.from(a).inflate(R.layout.tab_settings, null, false);
-        // 录制 / 事故录像 / 录播课的设置区，直接拼在设置页的滚动容器里
-        try {
-            View anchorView = root.findViewById(R.id.priv_clear);
-            if (anchorView != null && anchorView.getParent() instanceof android.view.ViewGroup) {
-                ((android.view.ViewGroup) anchorView.getParent()).addView(buildRecSection(a));
-            }
-        } catch (Throwable ignored) {
-        }
 
         phrase = (EditText) root.findViewById(R.id.set_phrase);
         phrasePreview = (TextView) root.findViewById(R.id.set_phrase_preview);
@@ -257,7 +249,7 @@ public class SettingsTab {
                                     toastOn(a, "已设为本机默认桌面");
                                 } else if (a instanceof MainActivity) {
                                     toastOn(a, "没有设备所有者权限，改为打开系统桌面设置");
-                                    ((MainActivity) a).openHomeSettings();
+                                    { MainActivity m = main(); if (m != null) m.openHomeSettings(); }
                                 }
                             }
                         });
@@ -306,7 +298,7 @@ public class SettingsTab {
                     @Override
                     public void onClick(View v) {
                         if (a instanceof MainActivity) {
-                            ((MainActivity) a).requestPermsManually();
+                            { MainActivity m = main(); if (m != null) m.requestPermsManually(); }
                         }
                     }
                 });
@@ -315,7 +307,7 @@ public class SettingsTab {
                     @Override
                     public void onClick(View v) {
                         if (a instanceof MainActivity) {
-                            ((MainActivity) a).openHomeSettings();
+                            { MainActivity m = main(); if (m != null) m.openHomeSettings(); }
                         }
                     }
                 });
@@ -324,7 +316,7 @@ public class SettingsTab {
                     @Override
                     public void onClick(View v) {
                         if (a instanceof MainActivity) {
-                            ((MainActivity) a).gotoSecondary("roster");
+                            { MainActivity m = main(); if (m != null) m.gotoSecondary("roster"); else Ui.toast(a, "请在主界面操作"); }
                         }
                     }
                 });
@@ -333,7 +325,7 @@ public class SettingsTab {
                     @Override
                     public void onClick(View v) {
                         if (a instanceof MainActivity) {
-                            ((MainActivity) a).gotoSecondary("monitor");
+                            { MainActivity m = main(); if (m != null) m.gotoSecondary("monitor"); else Ui.toast(a, "请在主界面操作"); }
                         }
                     }
                 });
@@ -342,7 +334,7 @@ public class SettingsTab {
                     @Override
                     public void onClick(View v) {
                         if (a instanceof MainActivity) {
-                            ((MainActivity) a).gotoSecondary("logs");
+                            { MainActivity m = main(); if (m != null) m.gotoSecondary("logs"); else Ui.toast(a, "请在主界面操作"); }
                         }
                     }
                 });
@@ -360,6 +352,14 @@ public class SettingsTab {
                         requestDhizuku();
                     }
                 });
+    }
+
+    /**
+     * 宿主不一定是 MainActivity（二级设置页是 SettingsGroupActivity）。
+     * 统一走这个安全访问器，避免 ClassCastException 让按钮全部失效。
+     */
+    private MainActivity main() {
+        return (a instanceof MainActivity) ? (MainActivity) a : null;
     }
 
     public View view() {
@@ -798,6 +798,11 @@ public class SettingsTab {
         updatePolicy.setOnCheckedChangeListener(new android.widget.RadioGroup.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.RadioGroup g, int checkedId) {
+                // refresh() 会 check() 一次来显示当前策略，这不是用户操作，别写配置也别弹提示
+                if (loading) {
+                    return;
+                }
+
                 String pol = checkedId == R.id.update_policy_none ? "none"
                         : (checkedId == R.id.update_policy_auto ? "auto" : "notify");
                 JSONObject patch = new JSONObject();
@@ -979,7 +984,7 @@ public class SettingsTab {
                             try {
                                 if (privKiosk.isChecked() && android.os.Build.VERSION.SDK_INT >= 21
                                         && !"none".equals(Priv.kind(a))) {
-                                    ((MainActivity) a).startLockTask();
+                                    { MainActivity m = main(); if (m != null) m.startLockTask(); }
                                 }
                             } catch (Throwable ignored) {
                             }
@@ -1012,7 +1017,7 @@ public class SettingsTab {
     private void clearProtection() {
         String pwd = "";
         try {
-            pwd = Cfg.get(a).str("rec_unlock_pwd");
+            pwd = Cfg.adminPwd(a);
         } catch (Throwable ignored) {
         }
         if (pwd == null || pwd.trim().length() == 0) {
@@ -1089,7 +1094,7 @@ public class SettingsTab {
                                 : ("撤销失败：" + r.optString("error")));
                         try {
                             if (android.os.Build.VERSION.SDK_INT >= 21) {
-                                ((MainActivity) a).stopLockTask();
+                                { MainActivity m = main(); if (m != null) m.stopLockTask(); }
                             }
                         } catch (Throwable ignored) {
                         }

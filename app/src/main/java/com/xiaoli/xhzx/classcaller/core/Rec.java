@@ -83,6 +83,7 @@ public final class Rec {
     private double aBaseline = 0;
     private long aLastSoundFire = 0;
     private long aRebaseAt = 0;
+    private long aStartAt = 0;
     private int soundThreshold = 70;
 
     private int width = 0;
@@ -101,7 +102,16 @@ public final class Rec {
 
     private byte[] nv12;          // 复用的转换缓冲
     private long frameCount = 0;
+    private volatile long tapCount = 0;
+    private volatile String camError = "";
     private long lastVideoPtsUs = 0;
+    /** 本段允许写入的最小 pts：切段时把更早的缓冲丢掉，否则时间戳倒退会让 MediaMuxer 报错。 */
+    private long segMinPtsUs = 0;
+    /** MediaMuxer 不是线程安全的：音频线程和视频线程都要经这把锁写。 */
+    private final Object muxLock = new Object();
+    private long segSamples = 0;
+    private int vErrLog = 0;
+    private int aErrLog = 0;
 
     // 帧缓冲池：最多 3 帧在途，超过就丢帧（宁可掉帧也不要无限堆积内存）
     private final List<byte[]> framePool = new java.util.ArrayList<byte[]>();
@@ -257,9 +267,22 @@ public final class Rec {
 
     /** 启动各类传感器（声响检测）。 */
     private void startSensors() {
+        // 【关键】摄像头会话平时是"有监控页才开"，录制必须自己把它拉起来，
+        // 否则 setPreviewCallback 一次都不回调 → 录出来 0 帧。
+        try {
+            Cfg c = Cfg.get(ctx);
+            Cameras.live().ensure(c.num("camera_index"), c.str("camera_quality"), fps);
+            Store.get().log("rec", "已为录制打开摄像头会话");
+        } catch (Throwable e) {
+            Store.get().log("rec", "打开摄像头失败：" + e.getMessage());
+        }
         // 音频通路同时负责"录声音"和"异常声响检测"，只开一路麦克风
         soundThreshold = cfgInt("rec_sound_threshold", 70);
-        startAudio();
+        if (cfgBool("rec_audio", true)) {
+            startAudio();
+        } else {
+            Store.get().log("rec.audio", "已按配置关闭声音录制");
+        }
         if (aRunning) {
             sound.stop();   // 有了统一音频通路，旧的独立检测器让位
         }
@@ -342,6 +365,7 @@ public final class Rec {
     public static void tapFrame(byte[] nv21, int w, int h, long tsMs) {
         Rec r = instance;
         if (r != null) {
+            r.tapCount++;
             r.onFrame(nv21, w, h, tsMs);
         }
     }
@@ -435,6 +459,9 @@ public final class Rec {
             aEnc.start();
 
             aRunning = true;
+            aStartAt = System.currentTimeMillis();
+            aRebaseAt = 0;
+            aBaseline = 0;
             aRec.startRecording();
             aThread = new Thread(new Runnable() {
                 @Override
@@ -494,7 +521,9 @@ public final class Rec {
         }
         double ratio = rms / Math.max(1, aBaseline);
         double need = 3.0 + (soundThreshold / 100.0) * 6.0;
-        if (ratio >= need && now - aLastSoundFire > 60_000L) {
+        // 刚启动的 5 秒只用来建立基线，不判定，否则开机瞬间必误报
+        boolean settling = now - aStartAt < 5000L;
+        if (!settling && ratio >= need && now - aLastSoundFire > 60_000L) {
             aLastSoundFire = now;
             aRebaseAt = now;      // 避免自己的报警声把基线顶上去
             Store.get().log("rec.sound", "异常声响：能量为基线 "
@@ -541,9 +570,19 @@ public final class Rec {
                 aInfo.presentationTimeUs = rel;
                 out.position(aInfo.offset);
                 out.limit(aInfo.offset + aInfo.size);
-                try {
-                    muxer.writeSampleData(aTrack, out, aInfo);
-                } catch (Throwable ignored) {
+                synchronized (muxLock) {
+                    try {
+                        if (muxer != null && muxerStarted) {
+                            muxer.writeSampleData(aTrack, out, aInfo);
+                            segSamples++;
+                        }
+                    } catch (Throwable we) {
+                        if (aErrLog++ < 3) {
+                            Log.w(TAG, "AUDIO write fail: track=" + aTrack
+                                    + " off=" + aInfo.offset + " size=" + aInfo.size
+                                    + " pts=" + aInfo.presentationTimeUs, we);
+                        }
+                    }
                 }
             }
             aEnc.releaseOutputBuffer(outIdx, false);
@@ -658,9 +697,12 @@ public final class Rec {
             drainEncoder(false);
             frameCount++;
         } catch (Throwable e) {
+            // 以前这里会 closeEncoder()，结果写失败一次就把编码器拆了、
+            // 下一帧重建、格式变更又新建 muxer → 分段疯狂增长。
+            if (frameCount % 100 == 0) {
+                Log.w(TAG, "编码异常：" + e.getMessage());
+            }
             lastError = "编码异常：" + e.getMessage();
-            Log.w(TAG, lastError, e);
-            closeEncoder();
         }
     }
 
@@ -692,9 +734,24 @@ public final class Rec {
                 boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                 rotateIfNeeded(key, info.presentationTimeUs);
                 if (muxer != null && muxerStarted) {
-                    out.position(info.offset);
-                    out.limit(info.offset + info.size);
-                    muxer.writeSampleData(trackIndex, out, info);
+                    synchronized (muxLock) {
+                        if (muxer != null && muxerStarted
+                                && info.presentationTimeUs >= segMinPtsUs) {
+                            out.position(info.offset);
+                            out.limit(info.offset + info.size);
+                            try {
+                                muxer.writeSampleData(trackIndex, out, info);
+                                segSamples++;
+                            } catch (Throwable we) {
+                                if (vErrLog++ < 3) {
+                                    Log.w(TAG, "VIDEO write fail: track=" + trackIndex
+                                            + " off=" + info.offset + " size=" + info.size
+                                            + " pts=" + info.presentationTimeUs, we);
+                                }
+                                throw we;
+                            }
+                        }
+                    }
                 }
             }
             encoder.releaseOutputBuffer(outIdx, false);
@@ -705,45 +762,52 @@ public final class Rec {
     }
 
     private void startMuxer(MediaFormat outFmt) {
-        try {
-            curSeg = newSegFile(ringDir, "ring");
-            curSegStart = System.currentTimeMillis();
-            lastVideoPtsUs = 0;
-            aLastPtsUs = 0;
-            muxer = new MediaMuxer(curSeg.getAbsolutePath(),
-                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            trackIndex = muxer.addTrack(outFmt);
-            aTrack = -1;
-            if (aFmt != null) {
-                try {
-                    aTrack = muxer.addTrack(aFmt);
-                } catch (Throwable e) {
-                    aTrack = -1;
-                }
-            }
-            muxer.start();
-            muxerStarted = true;
-            Seg fresh = new Seg(curSeg, curSegStart);
-            synchronized (segs) {
-                segs.add(fresh);
-            }
-            // 关键：事后窗口（at+post）里新建的段也要锁定，否则"后 3 分钟"根本不会被保存
-            long nowMs = System.currentTimeMillis();
-            synchronized (pending) {
-                for (Event ev : pending) {
-                    long from = ev.at - ev.preSec * 1000L;
-                    long to = ev.at + ev.postSec * 1000L;
-                    if (nowMs >= from && nowMs <= to && fresh.eventId == null) {
-                        fresh.locked = true;
-                        fresh.eventId = ev.id;
+        Seg fresh;
+        synchronized (muxLock) {
+            try {
+                curSeg = newSegFile(ringDir, "ring");
+                curSegStart = System.currentTimeMillis();
+                lastVideoPtsUs = 0;
+                aLastPtsUs = 0;
+                segMinPtsUs = 0;
+                muxer = new MediaMuxer(curSeg.getAbsolutePath(),
+                        MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                trackIndex = muxer.addTrack(outFmt);
+                aTrack = -1;
+                if (aFmt != null && cfgBool("rec_audio", true)) {
+                    try {
+                        aTrack = muxer.addTrack(aFmt);
+                    } catch (Throwable e) {
+                        aTrack = -1;
                     }
                 }
+                muxer.start();
+                muxerStarted = true;
+                segSamples = 0;
+                lastError = "";   // 建段成功就清掉历史错误，避免状态里一直挂着旧文案
+                fresh = new Seg(curSeg, curSegStart);
+                synchronized (segs) {
+                    segs.add(fresh);
+                }
+            } catch (Throwable e) {
+                lastError = "封装器创建失败：" + e.getMessage();
+                Store.get().log("rec.mux", lastError);
+                muxerStarted = false;
+                muxer = null;
+                return;
             }
-        } catch (Throwable e) {
-            lastError = "封装器创建失败：" + e.getMessage();
-            Store.get().log("rec.mux", lastError);
-            muxerStarted = false;
-            muxer = null;
+        }
+        // 关键：事后窗口（at+post）里新建的段也要锁定，否则"后 3 分钟"根本不会被保存
+        long nowMs = System.currentTimeMillis();
+        synchronized (pending) {
+            for (Event ev : pending) {
+                long from = ev.at - ev.preSec * 1000L;
+                long to = ev.at + ev.postSec * 1000L;
+                if (nowMs >= from && nowMs <= to && fresh.eventId == null) {
+                    fresh.locked = true;
+                    fresh.eventId = ev.id;
+                }
+            }
         }
     }
 
@@ -760,9 +824,11 @@ public final class Rec {
         }
         closeMuxer();
         startMuxer(encoder.getOutputFormat());
+        segMinPtsUs = ptsUs;   // 比这一帧更早的缓冲属于上一段，丢弃
     }
 
     private void closeMuxer() {
+        synchronized (muxLock) {
         // 记录本段真实结束时间（Seg.endMs 用它算窗口重叠）
         try {
             synchronized (segs) {
@@ -776,17 +842,20 @@ public final class Rec {
         }
         try {
             if (muxer != null) {
-                if (muxerStarted) {
+                // 一个样本都没写过时 stop() 会报 -1007，直接 release 就行
+                if (muxerStarted && segSamples > 0) {
                     muxer.stop();
                 }
                 muxer.release();
             }
         } catch (Throwable ignored) {
         }
+        segSamples = 0;
         muxer = null;
         muxerStarted = false;
         trackIndex = -1;
         aTrack = -1;
+        }
         pruneRing();
     }
 
@@ -841,6 +910,29 @@ public final class Rec {
             s.file.delete();
             segs.remove(s);
         }
+        // 进程重启后，磁盘上还留着上一轮的孤儿文件（不在 segs 里），这里一并清掉
+        File[] all = ringDir.listFiles();
+        if (all != null) {
+            long cut = System.currentTimeMillis() - Math.max(preSec * 1000L, 60_000L) * 2;
+            for (File f : all) {
+                if (f == curSeg || !f.getName().endsWith(".mp4")) {
+                    continue;
+                }
+                boolean tracked = false;
+                synchronized (segs) {
+                    for (Seg s : segs) {
+                        if (s.file == f) {
+                            tracked = true;
+                            break;
+                        }
+                    }
+                }
+                if (!tracked && f.lastModified() < cut) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 事件
@@ -856,8 +948,11 @@ public final class Rec {
         ev.id = "ev_" + System.currentTimeMillis();
         ev.type = type == null ? "unknown" : type;
         ev.at = System.currentTimeMillis();
-        ev.preSec = preSec;
-        ev.postSec = postSec;
+        // 用最新配置，而不是构造时的快照 —— 否则面板上改了"事后秒数"不生效
+        ev.preSec = cfgInt("rec_pre_sec", preSec);
+        ev.postSec = cfgInt("rec_post_sec", postSec);
+        preSec = ev.preSec;
+        postSec = ev.postSec;
         pending.add(ev);
         handler.post(new Runnable() {
             @Override
@@ -881,6 +976,16 @@ public final class Rec {
                 }
             }
         }
+        int marked = 0;
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (ev.id.equals(s.eventId)) {
+                    marked++;
+                }
+            }
+        }
+        Store.get().log("rec.event", "已锁定 " + marked + " 段，"
+                + ev.postSec + " 秒后合并（" + ev.type + "）");
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -899,6 +1004,7 @@ public final class Rec {
                 }
             }
         }
+        Store.get().log("rec.event", "事件收尾：" + ev.type + "，锁定分段 " + mine.size() + " 个");
         if (mine.isEmpty()) {
             pending.remove(ev);
             return;
@@ -1122,10 +1228,37 @@ public final class Rec {
                 }
                 writeHeartbeat(false);
                 pruneExpired();
+                cameraWatchdog();
                 handler.postDelayed(this, 15_000L);
             }
         };
         handler.post(beat);
+    }
+
+    /**
+     * 摄像头看门狗：录制开着但长时间没有新帧，就把预览会话重开一次。
+     *
+     * <p>实测：开机后偶尔预览回调会停掉（`latest()` 还是旧帧，所以快照看着正常，
+     * 但录制一直接不到数据）。这里用"最后收帧时间"判断，超过 15 秒就重开。
+     */
+    private void cameraWatchdog() {
+        if (!enabled) {
+            return;
+        }
+        long last = lastFrameAt;
+        long now = System.currentTimeMillis();
+        if (last > 0 && now - last < 15_000L) {
+            return;
+        }
+        try {
+            Store.get().log("rec.cam", "超过 15 秒没收到画面帧，重开摄像头预览");
+            Cameras.live().close();
+            Cfg c = Cfg.get(ctx);
+            Cameras.live().ensure(c.num("camera_index"), c.str("camera_quality"), fps);
+            lastFrameAt = now;
+        } catch (Throwable e) {
+            Store.get().log("rec.cam", "重开摄像头失败：" + e.getMessage());
+        }
     }
 
     /** 按配置的保留天数清理事件片段与录播课。 */
@@ -1268,6 +1401,14 @@ public final class Rec {
             o.put("pre_sec", preSec);
             o.put("post_sec", postSec);
             o.put("frames", frameCount);
+            o.put("taps", tapCount);
+            try {
+                com.xiaoli.xhzx.classcaller.core.Cameras.Live live =
+                        com.xiaoli.xhzx.classcaller.core.Cameras.live();
+                o.put("cam_error", live.error());
+                o.put("cam_wh", live.width() + "x" + live.height());
+            } catch (Throwable ignored) {
+            }
             o.put("segs", segs.size());
             o.put("ring_bytes", dirSize(ringDir));
             o.put("events", eventCount());

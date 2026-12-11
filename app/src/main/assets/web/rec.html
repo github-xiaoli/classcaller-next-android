@@ -88,6 +88,38 @@
     <div id="statusMsg"></div>
   </div>
 
+  <div class="card" id="incidentCard">
+    <h2>事故录像设置</h2>
+    <div class="row" style="gap:18px;flex-wrap:wrap">
+      <label><input type="checkbox" id="cbSound"> 异常声响</label>
+      <label><input type="checkbox" id="cbMotion"> 画面突变</label>
+      <label><input type="checkbox" id="cbPower"> 断电警报</label>
+      <label><input type="checkbox" id="cbAudio"> 录声音</label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <span style="font-size:13px;color:var(--muted)">灵敏度</span>
+      <input type="range" id="sens" min="0" max="2" step="1" style="flex:1;min-width:160px">
+      <span id="sensLabel" style="font-size:13px">中等</span>
+      <span style="font-size:13px;color:var(--muted)">片段保留</span>
+      <input id="keepDays" type="number" min="0" max="3650"
+             style="width:80px;padding:7px 9px;border:1px solid var(--line);border-radius:8px"> 天
+      <button id="btnIncSave" class="primary">保存</button>
+    </div>
+    <div id="incMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>解除限制密码</h2>
+    <div id="pwdHint" style="font-size:13px;color:var(--muted);margin-bottom:8px"></div>
+    <div class="row">
+      <input id="pwdInput" type="password" inputmode="numeric" placeholder="4~6 位数字（留空=不设密码）"
+             style="flex:1;min-width:200px;padding:9px 11px;border:1px solid var(--line);border-radius:9px">
+      <button id="btnPwdSave" class="primary">保存密码</button>
+      <button id="btnPwdReset" class="danger">重置（会静默录一段）</button>
+    </div>
+    <div id="pwdMsg"></div>
+  </div>
+
   <div class="card">
     <h2>存储估算</h2>
     <div class="row" style="justify-content:space-between">
@@ -198,8 +230,22 @@
     $('alarmBanner').hidden = !s.alarm;
     $('statusMsg').innerHTML = s.error
       ? '<div class="warn">' + s.error + '</div>' : '';
+    renderIncident(s);
     if (s.bps) { $('bps').value = s.bps; $('bpsLabel').textContent = (s.bps/1000000).toFixed(1) + ' Mbps'; }
     renderEst(s.est || {});
+  }
+
+  function renderIncident(s){
+    $('cbSound').checked = !!s.rec_sound_on;
+    $('cbMotion').checked = !!s.rec_motion_on;
+    $('cbPower').checked = !!s.rec_power_alarm;
+    $('cbAudio').checked = !!s.rec_audio;
+    $('sens').value = s.rec_motion_sensitivity == null ? 1 : s.rec_motion_sensitivity;
+    $('sensLabel').textContent = ['保守','中等','灵敏'][Number($('sens').value)] || '中等';
+    if (s.rec_event_keep_days != null) $('keepDays').value = s.rec_event_keep_days;
+    $('pwdHint').textContent = s.unlock_pwd_set
+      ? '当前：已设密码（输对密码解除限制，不录像）'
+      : '当前：无密码（任何人可解除，但会静默录一段事故录像）';
   }
 
   function renderEst(e){
@@ -312,6 +358,33 @@
   $('btnSnap').onclick = async () => {
     await rpc('rec.trigger', {type: 'manual'});
     setTimeout(refresh, 800);
+  };
+  $('sens').oninput = () => {
+    $('sensLabel').textContent = ['保守','中等','灵敏'][Number($('sens').value)] || '中等';
+  };
+  $('btnIncSave').onclick = async () => {
+    await rpc('rec.set', {
+      rec_sound_on: $('cbSound').checked,
+      rec_motion_on: $('cbMotion').checked,
+      rec_power_alarm: $('cbPower').checked,
+      rec_audio: $('cbAudio').checked,
+      rec_motion_sensitivity: Number($('sens').value),
+      rec_event_keep_days: Number($('keepDays').value || 30)
+    });
+    $('incMsg').innerHTML = '<div class="ok">事故录像设置已保存</div>';
+    refresh();
+  };
+  $('btnPwdSave').onclick = async () => {
+    await rpc('rec.unlock.pwd.set', {pwd: $('pwdInput').value.trim()});
+    $('pwdInput').value = '';
+    $('pwdMsg').innerHTML = '<div class="ok">密码已保存</div>';
+    refresh();
+  };
+  $('btnPwdReset').onclick = async () => {
+    if (!confirm('重置后会清空密码，并静默录制一段事故录像。继续？')) return;
+    await rpc('rec.unlock.pwd.reset');
+    $('pwdMsg').innerHTML = '<div class="ok">密码已重置</div>';
+    refresh();
   };
   $('btnContSave').onclick = async () => {
     await rpc('rec.set', {rec_cont_days: Number($('contDays').value)});

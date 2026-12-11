@@ -148,6 +148,16 @@ public final class Api {
             if ("rec.status".equals(c)) {
                 JSONObject o = Rec.get(ctx).status();
                 o.put("alarm", PowerWatch.isAlarming());
+                Cfg cc = cfg();
+                o.put("rec_sound_on", cc.bool("rec_sound_on"));
+                o.put("rec_motion_on", cc.bool("rec_motion_on"));
+                o.put("rec_power_alarm", cc.bool("rec_power_alarm"));
+                o.put("rec_audio", cc.bool("rec_audio"));
+                o.put("rec_motion_sensitivity", cc.num("rec_motion_sensitivity"));
+                o.put("rec_event_keep_days", cc.num("rec_event_keep_days"));
+                o.put("rec_cont_days", cc.num("rec_cont_days"));
+                String pw = Cfg.adminPwd(ctx);
+                o.put("unlock_pwd_set", pw != null && pw.trim().length() > 0);
                 return o;
             }
             if ("rec.events".equals(c)) {
@@ -213,14 +223,13 @@ public final class Api {
                 return one("ok", true);
             }
             if ("rec.unlock.pwd.set".equals(c)) {
-                String np = p.optString("pwd", "").trim();
-                cfg().update(kv("rec_unlock_pwd", np));
+                Cfg.setAdminPwd(ctx, p.optString("pwd", "").trim());
                 return one("ok", true);
             }
             if ("rec.unlock.pwd.reset".equals(c)) {
                 // 重置不验旧密码，但会静默录一段事故录像
                 Rec.get(ctx).trigger("unlock");
-                cfg().update(kv("rec_unlock_pwd", ""));
+                Cfg.setAdminPwd(ctx, "");
                 return one("ok", true);
             }
             if ("cameras.list".equals(c)) {
