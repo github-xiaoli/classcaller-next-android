@@ -409,6 +409,14 @@ public final class LocalHttp {
                 }
                 return;
             }
+            if (path.startsWith("/rec/")) {
+                if (!authed(headers) && !isLocal(remote)) {
+                    sendJson(sock, 401, err("unauthorized", "请先登录"), null);
+                    return;
+                }
+                serveRec(sock, path, headers);
+                return;
+            }
             if ("/plain".equals(path)) {
                 sendText(sock, 200, "text/html; charset=utf-8",
                         "<meta charset=utf-8><h3>服务正常</h3><p>端口 " + port
@@ -489,6 +497,110 @@ public final class LocalHttp {
     }
 
     // ============================================================== 静态资源
+    /**
+     * 录像文件服务：{@code /rec/event/<文件名>} 与 {@code /rec/lesson/<文件名>}。
+     *
+     * <p>支持 Range 请求，浏览器里可以边下边播、拖动进度条。
+     */
+    private void serveRec(Socket sock, String path, Map<String, String> headers) throws IOException {
+        String rest = path.substring("/rec/".length());
+        String kind;
+        String name;
+        int slash = rest.indexOf('/');
+        if (slash <= 0) {
+            sendJson(sock, 404, err("not_found", "路径不完整"), null);
+            return;
+        }
+        kind = rest.substring(0, slash);
+        name = java.net.URLDecoder.decode(rest.substring(slash + 1), "UTF-8");
+        // 防目录穿越
+        if (name.contains("..") || name.contains("/") || name.contains("\\")) {
+            sendJson(sock, 400, err("bad_name", "文件名不合法"), null);
+            return;
+        }
+        com.xiaoli.xhzx.classcaller.core.Rec rec =
+                com.xiaoli.xhzx.classcaller.core.Rec.get();
+        if (rec == null) {
+            sendJson(sock, 503, err("no_rec", "录制引擎未就绪"), null);
+            return;
+        }
+        java.io.File dir;
+        if ("lesson".equals(kind)) {
+            dir = rec.lessonDir();
+        } else if ("ring".equals(kind)) {
+            dir = rec.ringDir();
+        } else {
+            dir = rec.eventDir();
+        }
+        java.io.File f = new java.io.File(dir, name);
+        if (!f.exists() || !f.isFile()) {
+            sendJson(sock, 404, err("not_found", "文件不存在"), null);
+            return;
+        }
+        long total = f.length();
+        long start = 0;
+        long end = total - 1;
+        String range = headers.get("range");
+        boolean partial = false;
+        if (range != null && range.startsWith("bytes=")) {
+            try {
+                String spec = range.substring(6).trim();
+                int dash = spec.indexOf('-');
+                if (dash >= 0) {
+                    String a = spec.substring(0, dash).trim();
+                    String b = spec.substring(dash + 1).trim();
+                    if (a.length() > 0) {
+                        start = Long.parseLong(a);
+                    }
+                    if (b.length() > 0) {
+                        end = Long.parseLong(b);
+                    }
+                    if (end >= total) {
+                        end = total - 1;
+                    }
+                    partial = true;
+                }
+            } catch (Exception ignored) {
+                start = 0;
+                end = total - 1;
+                partial = false;
+            }
+        }
+        long len = end - start + 1;
+        StringBuilder hd = new StringBuilder();
+        hd.append("Content-Type: video/mp4\r\n");
+        hd.append("Accept-Ranges: bytes\r\n");
+        hd.append("Content-Length: ").append(len).append("\r\n");
+        if (partial) {
+            hd.append("Content-Range: bytes ").append(start).append("-").append(end)
+                    .append("/").append(total).append("\r\n");
+        }
+        java.io.OutputStream out = sock.getOutputStream();
+        String head = "HTTP/1.1 " + (partial ? "206 Partial Content" : "200 OK") + "\r\n"
+                + hd.toString() + "Connection: close\r\n\r\n";
+        out.write(head.getBytes("UTF-8"));
+        java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+        try {
+            raf.seek(start);
+            byte[] buf = new byte[64 * 1024];
+            long left = len;
+            while (left > 0) {
+                int n = raf.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n <= 0) {
+                    break;
+                }
+                out.write(buf, 0, n);
+                left -= n;
+            }
+        } finally {
+            try {
+                raf.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        out.flush();
+    }
+
     private void serveAsset(Socket sock, String path) throws IOException {
         String p = path;
         if (p == null || p.length() == 0 || "/".equals(p)) {

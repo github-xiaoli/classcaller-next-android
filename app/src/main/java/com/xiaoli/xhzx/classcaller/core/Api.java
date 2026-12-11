@@ -144,6 +144,85 @@ public final class Api {
             if ("auth.login".equals(c)) {
                 return authLogin(p);
             }
+            // ---------------- 录制 / 事故录像 / 录播课 ----------------
+            if ("rec.status".equals(c)) {
+                JSONObject o = Rec.get(ctx).status();
+                o.put("alarm", PowerWatch.isAlarming());
+                return o;
+            }
+            if ("rec.events".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("events", Rec.get(ctx).listFiles(false));
+                o.put("lessons", Rec.get(ctx).listFiles(true));
+                return o;
+            }
+            if ("rec.test.synthetic".equals(c)) {
+                JSONObject o = new JSONObject();
+                if (p.optBoolean("on", false)) {
+                    Rec.get(ctx).startSynthetic(p.optInt("w", 640), p.optInt("h", 480));
+                } else {
+                    Rec.get(ctx).stopSynthetic();
+                }
+                o.put("on", Rec.get(ctx).syntheticRunning());
+                return o;
+            }
+            if ("rec.segments".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("segments", Rec.get(ctx).listSegments(p.optInt("limit", 50)));
+                return o;
+            }
+            if ("rec.trigger".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("id", Rec.get(ctx).trigger(p.optString("type", "manual")));
+                return o;
+            }
+            if ("rec.lesson.start".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("ok", Rec.get(ctx).lessonStart(p.optString("name", "")));
+                return o;
+            }
+            if ("rec.lesson.stop".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("file", Rec.get(ctx).lessonStop());
+                return o;
+            }
+            if ("rec.set".equals(c)) {
+                java.util.Map<String, Object> patch = new java.util.HashMap<String, Object>();
+                String[] keys = {"rec_on", "rec_bps", "rec_fps", "rec_seg_sec", "rec_pre_sec",
+                        "rec_post_sec", "rec_event_keep_days", "rec_lesson_keep_days",
+                        "rec_motion_sensitivity", "rec_sound_on", "rec_motion_on",
+                        "rec_power_alarm", "rec_sound_threshold", "rec_cont_days"};
+                for (String k : keys) {
+                    if (p.has(k)) {
+                        patch.put(k, p.opt(k));
+                    }
+                }
+                if (patch.containsKey("rec_on")) {
+                    Rec.get(ctx).setEnabled(p.optBoolean("rec_on", false));
+                }
+                return one("config", cfg().update(patch));
+            }
+            if ("rec.export".equals(c)) {
+                JSONObject o = new JSONObject();
+                o.put("path", Rec.get(ctx).export(p.optString("kind", "event"),
+                        p.optString("name", "")));
+                return o;
+            }
+            if ("rec.alarm.stop".equals(c)) {
+                PowerWatch.stopAlarm(ctx);
+                return one("ok", true);
+            }
+            if ("rec.unlock.pwd.set".equals(c)) {
+                String np = p.optString("pwd", "").trim();
+                cfg().update(kv("rec_unlock_pwd", np));
+                return one("ok", true);
+            }
+            if ("rec.unlock.pwd.reset".equals(c)) {
+                // 重置不验旧密码，但会静默录一段事故录像
+                Rec.get(ctx).trigger("unlock");
+                cfg().update(kv("rec_unlock_pwd", ""));
+                return one("ok", true);
+            }
             if ("cameras.list".equals(c)) {
                 return camerasList();
             }

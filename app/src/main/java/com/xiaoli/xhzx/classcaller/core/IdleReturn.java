@@ -74,6 +74,10 @@ public final class IdleReturn {
         if (!c.bool("idle_return")) {
             return;
         }
+        // 已经「解除限制」的设备，老师是故意让它退出的，别自动拉回来
+        if (c.bool("rec_unlocked")) {
+            return;
+        }
         if (foreground || leftAt <= 0L) {
             return;
         }

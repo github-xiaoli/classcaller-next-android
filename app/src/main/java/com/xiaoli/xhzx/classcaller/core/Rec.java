@@ -1,0 +1,1433 @@
+package com.xiaoli.xhzx.classcaller.core;
+
+import android.content.Context;
+import android.graphics.ImageFormat;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaCodec;
+import android.media.MediaRecorder;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 录制引擎：常开环形缓冲 + 事件定格。
+ *
+ * <h3>为什么这么设计</h3>
+ * <ul>
+ *   <li><b>数据源</b>：直接从 {@link Cameras.Live} 的 NV21 预览帧取，不碰 WebRTC。
+ *       监控页本来就是"常驻抓帧"，录制复用它，不额外开摄像头（很多机器开不了第二路）。</li>
+ *   <li><b>分段</b>：每 {@code segSec} 秒切一个独立 MP4（只在关键帧处切）。
+ *       进程被杀时最多丢当前那一段，已封口的段完好——这比"一个大文件"安全得多。</li>
+ *   <li><b>环形</b>：只保留最近 {@code preSec} 秒的段，超出的按时间删最老。
+ *       写入走内核 page cache（内存映射等价效果），所以"内存里 3 分钟"和"磁盘上 3 分钟"是一回事，
+ *       但进程被杀后数据还在。</li>
+ *   <li><b>事件</b>：触发时把 [t-pre, t+post] 覆盖到的段标记为"锁定"，po停后合并成一个成品 MP4。</li>
+ * </ul>
+ *
+ * <p>所有方法都可以从任意线程调用，内部串行化到自己的 HandlerThread。
+ */
+public final class Rec {
+
+    private static final String TAG = "CcRec";
+
+    /** 环形缓冲默认保留秒数（事件前窗口）。 */
+    public static final int DEFAULT_PRE_SEC = 180;
+    /** 事件后继续录的秒数。 */
+    public static final int DEFAULT_POST_SEC = 180;
+
+    private static Rec instance;
+
+    private final Context ctx;
+    private final HandlerThread thread;
+    private final Handler handler;
+
+    private volatile boolean running = false;
+    private volatile boolean enabled = false;
+
+    private MediaCodec encoder;
+    private MediaMuxer muxer;
+    private int trackIndex = -1;
+    private boolean muxerStarted = false;
+    private File curSeg;
+    private long curSegStart = 0;
+    private MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+    // ---- 音频（AAC）：录音与"异常声响"检测共用同一路 AudioRecord，避免抢麦 ----
+    private AudioRecord aRec;
+    private MediaCodec aEnc;
+    private MediaFormat aFmt;
+    private Thread aThread;
+    private volatile boolean aRunning = false;
+    private int aTrack = -1;
+    private long aLastPtsUs = 0;
+    private final MediaCodec.BufferInfo aInfo = new MediaCodec.BufferInfo();
+    private double aBaseline = 0;
+    private long aLastSoundFire = 0;
+    private long aRebaseAt = 0;
+    private int soundThreshold = 70;
+
+    private int width = 0;
+    private int height = 0;
+    private final int fps;
+    private final int bitrate;
+    private final int segSec;
+    private int preSec = DEFAULT_PRE_SEC;
+    private int postSec = DEFAULT_POST_SEC;
+
+    /** 当前段与环形窗口内的段（按 startMs 升序）。 */
+    private final List<Seg> segs = Collections.synchronizedList(new ArrayList<Seg>());
+
+    /** 正在等待"事后窗口"结束的事件。 */
+    private final List<Event> pending = Collections.synchronizedList(new ArrayList<Event>());
+
+    private byte[] nv12;          // 复用的转换缓冲
+    private long frameCount = 0;
+    private long lastVideoPtsUs = 0;
+
+    // 帧缓冲池：最多 3 帧在途，超过就丢帧（宁可掉帧也不要无限堆积内存）
+    private final List<byte[]> framePool = new java.util.ArrayList<byte[]>();
+    private volatile int framesInFlight = 0;
+    private static final int MAX_IN_FLIGHT = 3;
+    private long lastFrameAt = 0;
+    private String lastError = "";
+
+    private final SoundLevel sound = new SoundLevel();
+
+    private File ringDir;
+    private File eventDir;
+    private File lessonDir;
+
+    private Rec(Context c) {
+        this.ctx = c.getApplicationContext();
+        this.fps = Math.max(1, cfgInt("rec_fps", 10));
+        this.bitrate = Math.max(200000, cfgInt("rec_bps", 1200000));
+        this.segSec = Math.max(2, cfgInt("rec_seg_sec", 5));
+        this.preSec = Math.max(30, cfgInt("rec_pre_sec", DEFAULT_PRE_SEC));
+        this.postSec = Math.max(0, cfgInt("rec_post_sec", DEFAULT_POST_SEC));
+        this.thread = new HandlerThread("cc-rec");
+        this.thread.start();
+        this.handler = new Handler(this.thread.getLooper());
+        this.ringDir = dir("ring");
+        this.eventDir = dir("events");
+        this.lessonDir = dir("lessons");
+    }
+
+    public static synchronized Rec get(Context c) {
+        if (instance == null) {
+            instance = new Rec(c);
+        }
+        return instance;
+    }
+
+    public static synchronized Rec get() {
+        return instance;
+    }
+
+    private int cfgInt(String key, int def) {
+        try {
+            int v = Cfg.get(ctx).num(key);
+            return v > 0 ? v : def;
+        } catch (Throwable e) {
+            return def;
+        }
+    }
+
+    private boolean cfgBool(String key, boolean def) {
+        try {
+            return Cfg.get(ctx).bool(key);
+        } catch (Throwable e) {
+            return def;
+        }
+    }
+
+    private File dir(String name) {
+        File base = new File(ctx.getFilesDir(), "rec/" + name);
+        if (!base.exists()) {
+            base.mkdirs();
+        }
+        return base;
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    /** 启动录制引擎（幂等）。是否真正开始编码取决于配置项 rec_on。 */
+    public void start() {
+        if (running) {
+            return;
+        }
+        running = true;
+        enabled = cfgBool("rec_on", false);
+        // 先做一次开机对账：上次是不是异常退出
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                reconcileOnBoot();
+                pruneRing();
+                applySensitivity();
+                if (enabled) {
+                    startSensors();
+                }
+                scheduleHeartbeat();
+            }
+        });
+        Log.i(TAG, "rec engine started, enabled=" + enabled);
+    }
+
+    public void stop() {
+        running = false;
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                closeEncoder();
+                stopAudio();
+            }
+        });
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public String lastError() {
+        return lastError;
+    }
+
+    /** 开关录制（写到配置里，供设置页调用）。 */
+    public void setEnabled(final boolean on) {
+        if (on) {
+            // 空间不足就别开：至少留 2GB 给系统和缓冲
+            long free = freeBytes();
+            if (free > 0 && free < 2L * 1024 * 1024 * 1024) {
+                lastError = "剩余空间不足 2GB，已拒绝开启录制（当前 "
+                        + (free / 1024 / 1024) + "MB）";
+                Store.get().log("rec", lastError);
+                this.enabled = false;
+                return;
+            }
+        }
+        this.enabled = on;
+        try {
+            Cfg.get(ctx).update(new java.util.HashMap<String, Object>() {{
+                put("rec_on", on);
+            }});
+        } catch (Throwable ignored) {
+        }
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!on) {
+                    closeEncoder();
+                    sound.stop();
+                    stopAudio();
+                } else {
+                    applySensitivity();
+                    startSensors();
+                }
+            }
+        });
+    }
+
+    /** 把设置里的灵敏度应用到检测器。 */
+    private void applySensitivity() {
+        try {
+            Motion.setSensitivity(cfgInt("rec_motion_sensitivity", 1));
+            sound.setThreshold(cfgInt("rec_sound_threshold", 70));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 启动各类传感器（声响检测）。 */
+    private void startSensors() {
+        // 音频通路同时负责"录声音"和"异常声响检测"，只开一路麦克风
+        soundThreshold = cfgInt("rec_sound_threshold", 70);
+        startAudio();
+        if (aRunning) {
+            sound.stop();   // 有了统一音频通路，旧的独立检测器让位
+        }
+    }
+
+    // ------------------------------------------------------------------ 帧入口
+
+    /**
+     * 摄像头预览帧入口（由 {@link Cameras.Live} 调用）。
+     *
+     * <p>注意：Camera1 的 {@code data} 是复用数组，必须在我们返回前拷走或编码完，
+     * 所以这里立刻转 NV12 并交给编码器（异步编码队列自己会缓冲）。
+     */
+    public void onFrame(final byte[] nv21, final int w, final int h, final long tsMs) {
+        if (!running || !enabled || nv21 == null || w <= 0 || h <= 0) {
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        lastFrameAt = now;
+        // 【关键】Camera1 的 data 数组是复用的：如果不在这里拷走，
+        // 等录制线程真正编码时，内容已经被下一帧覆盖 → 花屏/撕裂。
+        byte[] copy = obtainFrameBuf(nv21.length);
+        if (copy == null) {
+            return;                      // 队列积压，丢帧保实时
+        }
+        System.arraycopy(nv21, 0, copy, 0, Math.min(nv21.length, copy.length));
+        // 帧差检测（便宜，直接在 NV21 上抽样算）
+        try {
+            if (Motion.feed(copy, w, h, tsMs)) {
+                trigger("motion");
+            }
+        } catch (Throwable ignored) {
+        }
+        // 真正编码放到录制线程，避免阻塞相机回调
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    encodeFrame(copy, w, h, tsMs);
+                } finally {
+                    releaseFrameBuf(copy);
+                }
+            }
+        });
+    }
+
+    private byte[] obtainFrameBuf(int size) {
+        if (framesInFlight >= MAX_IN_FLIGHT) {
+            return null;
+        }
+        byte[] b = null;
+        synchronized (framePool) {
+            for (int i = 0; i < framePool.size(); i++) {
+                if (framePool.get(i).length >= size) {
+                    b = framePool.remove(i);
+                    break;
+                }
+            }
+        }
+        if (b == null) {
+            b = new byte[size];
+        }
+        framesInFlight++;
+        return b;
+    }
+
+    private void releaseFrameBuf(byte[] b) {
+        framesInFlight--;
+        if (b == null) {
+            return;
+        }
+        synchronized (framePool) {
+            if (framePool.size() < MAX_IN_FLIGHT + 2) {
+                framePool.add(b);
+            }
+        }
+    }
+
+    /** 供 {@link Cameras.Live} 直接调用的静态入口；引擎还没起来时静默忽略。 */
+    public static void tapFrame(byte[] nv21, int w, int h, long tsMs) {
+        Rec r = instance;
+        if (r != null) {
+            r.onFrame(nv21, w, h, tsMs);
+        }
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    // ------------------------------------------------------------------ 合成帧（自测用）
+
+    private volatile boolean synthOn = false;
+    private Runnable synthTask;
+
+    /**
+     * 合成帧测试源：不依赖摄像头，生成一段会动的测试图案喂给编码器。
+     *
+     * <p>用途：在**没有摄像头**的模拟器上验证"编码 → 切段 → 合并 → 播放"整条链路，
+     * 把最危险的两处（MediaCodec 关键帧切段、MediaExtractor 回读合并）先单独确认掉。
+     */
+    public void startSynthetic(final int w, final int h) {
+        if (synthOn) {
+            return;
+        }
+        if (!enabled) {
+            setEnabled(true);
+        }
+        synthOn = true;
+        Synth.reset();
+        final long gap = Math.max(40, 1000L / Math.max(1, fps));
+        synthTask = new Runnable() {
+            @Override
+            public void run() {
+                if (!synthOn) {
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                byte[] frame = Synth.frame(w, h, now);
+                onFrame(frame, w, h, now);
+                handler.postDelayed(this, gap);
+            }
+        };
+        handler.post(synthTask);
+        Store.get().log("rec.test", "合成帧源已启动 " + w + "x" + h + " @" + fps + "fps");
+    }
+
+    public void stopSynthetic() {
+        synthOn = false;
+        synthTask = null;
+        Store.get().log("rec.test", "合成帧源已停止");
+    }
+
+    public boolean syntheticRunning() {
+        return synthOn;
+    }
+
+    // ------------------------------------------------------------------ 音频
+
+    /**
+     * 启动音频通路：一路 AudioRecord 同时做两件事 ——
+     * ① 算 RMS 判断"异常声响"，② 编成 AAC 写进 MP4。
+     *
+     * <p>以前声响检测是单独一个 AudioRecord，再开一个编码的会抢麦克风，
+     * 所以这里合并成一路，谁也别和谁打架。
+     */
+    private void startAudio() {
+        if (aRunning) {
+            return;
+        }
+        try {
+            int min = AudioRecord.getMinBufferSize(44100,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (min <= 0) {
+                Store.get().log("rec.audio", "本机不支持 44.1k 单声道，跳过音频");
+                return;
+            }
+            aRec = new AudioRecord(MediaRecorder.AudioSource.MIC, 44100,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4);
+            if (aRec.getState() != AudioRecord.STATE_INITIALIZED) {
+                releaseAudio();
+                Store.get().log("rec.audio", "麦克风被占用，本次不录声音");
+                return;
+            }
+
+            MediaFormat fmt = MediaFormat.createAudioFormat("audio/mp4a-latm", 44100, 1);
+            fmt.setInteger(MediaFormat.KEY_AAC_PROFILE,
+                    android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            fmt.setInteger(MediaFormat.KEY_BIT_RATE, 64000);
+            fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+            aEnc = MediaCodec.createEncoderByType("audio/mp4a-latm");
+            aEnc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            aEnc.start();
+
+            aRunning = true;
+            aRec.startRecording();
+            aThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    audioLoop();
+                }
+            }, "cc-rec-audio");
+            aThread.setDaemon(true);
+            aThread.start();
+            Store.get().log("rec.audio", "音频通路已启动（44.1k 单声道 AAC 64kbps）");
+        } catch (Throwable e) {
+            Store.get().log("rec.audio", "音频启动失败：" + e.getMessage());
+            releaseAudio();
+        }
+    }
+
+    private void audioLoop() {
+        byte[] buf = new byte[4410];   // 约 50ms
+        short[] sh = new short[4410 / 2];
+        while (aRunning) {
+            int n;
+            try {
+                n = aRec.read(buf, 0, buf.length);
+            } catch (Throwable e) {
+                break;
+            }
+            if (n <= 0) {
+                continue;
+            }
+            checkSound(buf, n);
+            try {
+                feedAudio(buf, n);
+            } catch (Throwable e) {
+                Log.w(TAG, "音频编码失败", e);
+                break;
+            }
+        }
+    }
+
+    /** 用分贝比判断突发声响。 */
+    private void checkSound(byte[] pcm, int n) {
+        double sum = 0;
+        int cnt = n / 2;
+        for (int i = 0; i < cnt; i++) {
+            int lo = pcm[i * 2] & 0xFF;
+            int hi = pcm[i * 2 + 1];
+            short v = (short) ((hi << 8) | lo);
+            sum += (double) v * v;
+        }
+        double rms = Math.sqrt(sum / Math.max(1, cnt));
+        long now = System.currentTimeMillis();
+
+        if (aBaseline <= 0 || now - aRebaseAt > 8000L) {
+            aBaseline = rms > 0 ? rms : 1;
+            aRebaseAt = now;
+            return;
+        }
+        double ratio = rms / Math.max(1, aBaseline);
+        double need = 3.0 + (soundThreshold / 100.0) * 6.0;
+        if (ratio >= need && now - aLastSoundFire > 60_000L) {
+            aLastSoundFire = now;
+            aRebaseAt = now;      // 避免自己的报警声把基线顶上去
+            Store.get().log("rec.sound", "异常声响：能量为基线 "
+                    + String.format(java.util.Locale.US, "%.1f", ratio) + " 倍");
+            trigger("sound");
+        }
+        aBaseline = aBaseline * 0.985 + rms * 0.015;
+    }
+
+    private void feedAudio(byte[] pcm, int n) throws Exception {
+        int inIdx = aEnc.dequeueInputBuffer(10000);
+        if (inIdx >= 0) {
+            ByteBuffer in = aEnc.getInputBuffer(inIdx);
+            if (in != null) {
+                in.clear();
+                in.put(pcm, 0, n);
+                aEnc.queueInputBuffer(inIdx, 0, n, System.currentTimeMillis() * 1000L, 0);
+            }
+        }
+        drainAudio();
+    }
+
+    private void drainAudio() {
+        while (true) {
+            int outIdx = aEnc.dequeueOutputBuffer(aInfo, 0);
+            if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                return;
+            }
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                aFmt = aEnc.getOutputFormat();
+                return;
+            }
+            if (outIdx < 0) {
+                continue;
+            }
+            ByteBuffer out = aEnc.getOutputBuffer(outIdx);
+            if (out != null && aInfo.size > 0 && muxerStarted && aTrack >= 0 && curSegStart > 0) {
+                long nowMs = aInfo.presentationTimeUs / 1000L;
+                long rel = Math.max(0, nowMs - curSegStart) * 1000L;
+                if (rel <= aLastPtsUs) {
+                    rel = aLastPtsUs + 1000L;
+                }
+                aLastPtsUs = rel;
+                aInfo.presentationTimeUs = rel;
+                out.position(aInfo.offset);
+                out.limit(aInfo.offset + aInfo.size);
+                try {
+                    muxer.writeSampleData(aTrack, out, aInfo);
+                } catch (Throwable ignored) {
+                }
+            }
+            aEnc.releaseOutputBuffer(outIdx, false);
+        }
+    }
+
+    private void stopAudio() {
+        aRunning = false;
+        Thread th = aThread;
+        aThread = null;
+        if (th != null) {
+            try {
+                th.join(600);
+            } catch (Throwable ignored) {
+            }
+        }
+        releaseAudio();
+    }
+
+    private void releaseAudio() {
+        try {
+            if (aRec != null) {
+                if (aRec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                    aRec.stop();
+                }
+                aRec.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        aRec = null;
+        try {
+            if (aEnc != null) {
+                aEnc.stop();
+                aEnc.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        aEnc = null;
+        aFmt = null;
+        aTrack = -1;
+    }
+
+    // ------------------------------------------------------------------ 编码
+
+    private void ensureEncoder(int w, int h) {
+        if (encoder != null && width == w && height == h) {
+            return;
+        }
+        closeEncoder();
+        try {
+            MediaFormat fmt = MediaFormat.createVideoFormat("video/avc", w, h);
+            fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar);
+            fmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+            fmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+            fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1); // 1 秒一个关键帧，便于切段
+            encoder = MediaCodec.createEncoderByType("video/avc");
+            encoder.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            encoder.start();
+            width = w;
+            height = h;
+            nv12 = new byte[w * h * 3 / 2];
+            lastError = "";
+            Store.get().log("rec.enc", "编码器就绪 " + w + "x" + h + " @" + fps + "fps " + (bitrate / 1000) + "kbps");
+        } catch (Throwable e) {
+            lastError = "编码器初始化失败：" + e.getMessage();
+            Store.get().log("rec.enc", lastError);
+            closeEncoder();
+        }
+    }
+
+    /** NV21 → NV12：Y 段不变，色度段 UV 互换（只是顺序差，代价很低）。 */
+    private void nv21ToNv12(byte[] src, byte[] dst, int w, int h) {
+        int ySize = w * h;
+        System.arraycopy(src, 0, dst, 0, ySize);
+        int n = ySize / 2;
+        for (int i = 0; i < n; i += 2) {
+            byte v = src[ySize + i];
+            byte u = src[ySize + i + 1];
+            dst[ySize + i] = u;
+            dst[ySize + i + 1] = v;
+        }
+    }
+
+    private void encodeFrame(byte[] nv21, int w, int h, long tsMs) {
+        if (!enabled) {
+            return;
+        }
+        ensureEncoder(w, h);
+        if (encoder == null) {
+            return;
+        }
+        try {
+            nv21ToNv12(nv21, nv12, w, h);
+            int inIdx = encoder.dequeueInputBuffer(10000);
+            if (inIdx >= 0) {
+                ByteBuffer buf = encoder.getInputBuffer(inIdx);
+                if (buf != null) {
+                    buf.clear();
+                    buf.put(nv12);
+                    // 时间戳用"相对本段起点"，否则每段 MP4 的起始时间会是 1.7e15 µs 这种离谱值
+                    long nowMs = tsMs > 0 ? tsMs : System.currentTimeMillis();
+                    long base = curSegStart > 0 ? curSegStart : nowMs;
+                    long ptsUs = Math.max(0, nowMs - base) * 1000L;
+                    if (ptsUs <= lastVideoPtsUs) {
+                        ptsUs = lastVideoPtsUs + 1000L;
+                    }
+                    lastVideoPtsUs = ptsUs;
+                    encoder.queueInputBuffer(inIdx, 0, nv12.length, ptsUs, 0);
+                }
+            }
+            drainEncoder(false);
+            frameCount++;
+        } catch (Throwable e) {
+            lastError = "编码异常：" + e.getMessage();
+            Log.w(TAG, lastError, e);
+            closeEncoder();
+        }
+    }
+
+    private void drainEncoder(boolean endOfStream) {
+        if (encoder == null) {
+            return;
+        }
+        int retries = 0;
+        while (true) {
+            int outIdx = encoder.dequeueOutputBuffer(info, 0);
+            if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) {
+                    return;
+                }
+                if (++retries > 100) {
+                    return;
+                }
+                continue;
+            }
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                startMuxer(encoder.getOutputFormat());
+                continue;
+            }
+            if (outIdx < 0) {
+                continue;
+            }
+            ByteBuffer out = encoder.getOutputBuffer(outIdx);
+            if (out != null && info.size > 0) {
+                boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                rotateIfNeeded(key, info.presentationTimeUs);
+                if (muxer != null && muxerStarted) {
+                    out.position(info.offset);
+                    out.limit(info.offset + info.size);
+                    muxer.writeSampleData(trackIndex, out, info);
+                }
+            }
+            encoder.releaseOutputBuffer(outIdx, false);
+            if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                return;
+            }
+        }
+    }
+
+    private void startMuxer(MediaFormat outFmt) {
+        try {
+            curSeg = newSegFile(ringDir, "ring");
+            curSegStart = System.currentTimeMillis();
+            lastVideoPtsUs = 0;
+            aLastPtsUs = 0;
+            muxer = new MediaMuxer(curSeg.getAbsolutePath(),
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            trackIndex = muxer.addTrack(outFmt);
+            aTrack = -1;
+            if (aFmt != null) {
+                try {
+                    aTrack = muxer.addTrack(aFmt);
+                } catch (Throwable e) {
+                    aTrack = -1;
+                }
+            }
+            muxer.start();
+            muxerStarted = true;
+            Seg fresh = new Seg(curSeg, curSegStart);
+            synchronized (segs) {
+                segs.add(fresh);
+            }
+            // 关键：事后窗口（at+post）里新建的段也要锁定，否则"后 3 分钟"根本不会被保存
+            long nowMs = System.currentTimeMillis();
+            synchronized (pending) {
+                for (Event ev : pending) {
+                    long from = ev.at - ev.preSec * 1000L;
+                    long to = ev.at + ev.postSec * 1000L;
+                    if (nowMs >= from && nowMs <= to && fresh.eventId == null) {
+                        fresh.locked = true;
+                        fresh.eventId = ev.id;
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            lastError = "封装器创建失败：" + e.getMessage();
+            Store.get().log("rec.mux", lastError);
+            muxerStarted = false;
+            muxer = null;
+        }
+    }
+
+    private void rotateIfNeeded(boolean keyFrame, long ptsUs) {
+        if (muxer == null || !muxerStarted) {
+            return;
+        }
+        long ageMs = System.currentTimeMillis() - curSegStart;
+        // 连续录像模式下段更长（少生成文件），否则按 rec_seg_sec
+        int target = cfgInt("rec_cont_days", 0) > 0 ? 60 : segSec;
+        // 只在关键帧处切，保证每段都能独立播放
+        if (ageMs < target * 1000L || !keyFrame) {
+            return;
+        }
+        closeMuxer();
+        startMuxer(encoder.getOutputFormat());
+    }
+
+    private void closeMuxer() {
+        // 记录本段真实结束时间（Seg.endMs 用它算窗口重叠）
+        try {
+            synchronized (segs) {
+                for (Seg s : segs) {
+                    if (s.file == curSeg) {
+                        s.endMs = System.currentTimeMillis();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (muxer != null) {
+                if (muxerStarted) {
+                    muxer.stop();
+                }
+                muxer.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        muxer = null;
+        muxerStarted = false;
+        trackIndex = -1;
+        aTrack = -1;
+        pruneRing();
+    }
+
+    private void closeEncoder() {
+        try {
+            if (encoder != null) {
+                try {
+                    drainEncoder(true);
+                } catch (Throwable ignored) {
+                }
+                encoder.stop();
+                encoder.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        encoder = null;
+        closeMuxer();
+        width = 0;
+        height = 0;
+    }
+
+    private File newSegFile(File dir, String prefix) {
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+        return new File(dir, prefix + "_" + stamp + ".mp4");
+    }
+
+    // ------------------------------------------------------------------ 环形维护
+
+    private void pruneRing() {
+        long keepFrom;
+        int contDays = cfgInt("rec_cont_days", 0);
+        if (contDays > 0) {
+            // 连续录像模式：按天数保留，但保留空间下限（剩余不足 2GB 时收紧到 1 天）
+            long days = contDays;
+            if (freeBytes() < 2L * 1024 * 1024 * 1024) {
+                days = Math.min(days, 1);
+            }
+            keepFrom = System.currentTimeMillis() - days * 24L * 3600_000L;
+        } else {
+            keepFrom = System.currentTimeMillis() - preSec * 1000L;
+        }
+        List<Seg> drop = new ArrayList<Seg>();
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (s.startMs < keepFrom && !s.locked && s.file != curSeg) {
+                    drop.add(s);
+                }
+            }
+        }
+        for (Seg s : drop) {
+            //noinspection ResultOfMethodCallIgnored
+            s.file.delete();
+            segs.remove(s);
+        }
+    }
+
+    // ------------------------------------------------------------------ 事件
+
+    /**
+     * 触发一次事故录像。
+     *
+     * @param type 事件类型，如 {@code power} / {@code sound} / {@code motion} / {@code unlock} / {@code exit}
+     * @return 事件 id
+     */
+    public String trigger(String type) {
+        final Event ev = new Event();
+        ev.id = "ev_" + System.currentTimeMillis();
+        ev.type = type == null ? "unknown" : type;
+        ev.at = System.currentTimeMillis();
+        ev.preSec = preSec;
+        ev.postSec = postSec;
+        pending.add(ev);
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                markSegments(ev);
+            }
+        });
+        Store.get().log("rec.event", "触发事故录像：" + ev.type);
+        return ev.id;
+    }
+
+    /** 把 [at-pre, at+post] 覆盖到的段全部锁定。 */
+    private void markSegments(Event ev) {
+        long from = ev.at - ev.preSec * 1000L;
+        long to = ev.at + ev.postSec * 1000L;
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (s.endMs() >= from && s.startMs <= to) {
+                    s.locked = true;
+                    s.eventId = ev.id;
+                }
+            }
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                finishEvent(ev);
+            }
+        }, ev.postSec * 1000L + 1000L);
+    }
+
+    /** 事后窗口结束：合并成品，写入事件清单。 */
+    private void finishEvent(Event ev) {
+        List<Seg> mine = new ArrayList<Seg>();
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (ev.id.equals(s.eventId)) {
+                    mine.add(s);
+                }
+            }
+        }
+        if (mine.isEmpty()) {
+            pending.remove(ev);
+            return;
+        }
+        Collections.sort(mine, new Comparator<Seg>() {
+            @Override
+            public int compare(Seg a, Seg b) {
+                return Long.compare(a.startMs, b.startMs);
+            }
+        });
+        String name = "event_" + ev.type + "_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(ev.at)) + ".mp4";
+        File out = new File(eventDir, name);
+        try {
+            Mux.merge(mine, out);
+            ev.file = out.getName();
+            ev.size = out.length();
+            ev.segments = mine.size();
+            Store.get().log("rec.event", "事故片段已生成：" + name + "（" + (out.length() / 1024 / 1024) + "MB）");
+            appendIndex(ev);
+        } catch (Throwable e) {
+            Store.get().log("rec.event", "合并失败：" + e.getMessage());
+        }
+        // 解锁并让环形继续回收
+        synchronized (segs) {
+            for (Seg s : mine) {
+                s.eventId = null;
+            }
+        }
+        pending.remove(ev);
+    }
+
+    private void appendIndex(Event ev) {
+        try {
+            File idx = new File(eventDir, "index.jsonl");
+            RandomAccessFile f = new RandomAccessFile(idx, "rw");
+            f.seek(f.length());
+            f.write((ev.toJson().toString() + "\n").getBytes("UTF-8"));
+            f.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------ 录播课
+
+    private volatile long lessonStartAt = 0;
+    private volatile String lessonName = "";
+
+    /** 开始录播课（复用同一条编码管线，只是不参与环形删除）。 */
+    public boolean lessonStart(String name) {
+        if (lessonStartAt > 0) {
+            return false;
+        }
+        // 空间不足就别开始，免得录到一半写失败
+        long need = (long) (bitrate / 8.0) * 3600L;   // 先预留 1 小时
+        if (freeBytes() < need) {
+            Store.get().log("rec.lesson", "空间不足，拒绝开始录课（需要 " + (need >> 20) + "MB）");
+            return false;
+        }
+        if (!enabled) {
+            setEnabled(true);   // 录课必须开录制
+        }
+        lessonName = (name == null || name.trim().length() == 0)
+                ? "录播课" : name.trim();
+        lessonStartAt = System.currentTimeMillis();
+        Store.get().log("rec.lesson", "开始录课：" + lessonName);
+        return true;
+    }
+
+    /** 结束录播课：把这段时间的段合并成一个归档文件。 */
+    public String lessonStop() {
+        final long from = lessonStartAt;
+        if (from <= 0) {
+            return "";
+        }
+        lessonStartAt = 0;
+        final long to = System.currentTimeMillis();
+        final List<Seg> mine = new ArrayList<Seg>();
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (s.startMs >= from - 1000 && s.startMs <= to) {
+                    mine.add(s);
+                }
+            }
+        }
+        Collections.sort(mine, new Comparator<Seg>() {
+            @Override
+            public int compare(Seg a, Seg b) {
+                return Long.compare(a.startMs, b.startMs);
+            }
+        });
+        if (mine.isEmpty()) {
+            Store.get().log("rec.lesson", "录课结束但没有可用分段（可能刚开就停了）");
+            return "";
+        }
+        String safe = lessonName.replaceAll("[\\\\/:*?\"<>|]", "_");
+        File out = new File(lessonDir, "lesson_" + safe + "_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(from)) + ".mp4");
+        try {
+            Mux.merge(mine, out);
+            Store.get().log("rec.lesson", "录课已归档：" + out.getName()
+                    + "（" + (out.length() / 1024 / 1024) + "MB）");
+            return out.getName();
+        } catch (Throwable e) {
+            Store.get().log("rec.lesson", "录课合并失败：" + e.getMessage());
+            return "";
+        }
+    }
+
+    public boolean lessonRunning() {
+        return lessonStartAt > 0;
+    }
+
+    /** 列出环形/连续录像的分段（供"常规监控回放"用）。 */
+    public JSONArray listSegments(int limit) {
+        JSONArray arr = new JSONArray();
+        List<Seg> copy;
+        synchronized (segs) {
+            copy = new ArrayList<Seg>(segs);
+        }
+        java.util.Collections.sort(copy, new java.util.Comparator<Seg>() {
+            @Override
+            public int compare(Seg a, Seg b) {
+                return Long.compare(b.startMs, a.startMs);   // 新的在前
+            }
+        });
+        int n = 0;
+        for (Seg s : copy) {
+            if (n++ >= limit) {
+                break;
+            }
+            if (!s.file.exists()) {
+                continue;
+            }
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", s.file.getName());
+                o.put("size", s.file.length());
+                o.put("at", s.startMs);
+                o.put("kind", "seg");
+                arr.put(o);
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    /** 列出目录里的成品文件（事件或录播课）。 */
+    public JSONArray listFiles(boolean lessons) {
+        File dir = lessons ? lessonDir : eventDir;
+        JSONArray arr = new JSONArray();
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return arr;
+        }
+        List<File> list = new ArrayList<File>();
+        for (File f : fs) {
+            if (f.getName().endsWith(".mp4")) {
+                list.add(f);
+            }
+        }
+        Collections.sort(list, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        for (File f : list) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", f.getName());
+                o.put("size", f.length());
+                o.put("at", f.lastModified());
+                o.put("kind", lessons ? "lesson" : "event");
+                arr.put(o);
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    // ------------------------------------------------------------------ 开机对账
+
+    /**
+     * 开机对账：读心跳文件，判断上次是不是异常退出/异常断电。
+     *
+     * <p>心跳每 15 秒写一次 {@code last_alive}。如果"最后心跳"比"本次启动"早了超过 90 秒，
+     * 且没有收到过正常关机广播，就判定为异常。
+     */
+    private void reconcileOnBoot() {
+        try {
+            File hb = new File(ctx.getFilesDir(), "rec/heartbeat");
+            long now = System.currentTimeMillis();
+            if (hb.exists()) {
+                byte[] raw = new byte[(int) hb.length()];
+                RandomAccessFile f = new RandomAccessFile(hb, "r");
+                f.readFully(raw);
+                f.close();
+                String[] parts = new String(raw, "UTF-8").trim().split(",");
+                long last = Long.parseLong(parts[0]);
+                boolean clean = parts.length > 1 && "clean".equals(parts[1]);
+                long gap = now - last;
+                if (!clean && gap > 90_000L) {
+                    Store.get().log("rec.exit", "检测到异常退出（上次心跳距今 " + (gap / 1000) + " 秒）");
+                    trigger("exit");
+                }
+            }
+            writeHeartbeat(false);
+        } catch (Throwable e) {
+            Log.w(TAG, "对账失败", e);
+        }
+    }
+
+    /** 每 15 秒写一次心跳；顺带每分钟清一次过期文件。 */
+    private void scheduleHeartbeat() {
+        final Runnable beat = new Runnable() {
+            @Override
+            public void run() {
+                if (!running) {
+                    return;
+                }
+                writeHeartbeat(false);
+                pruneExpired();
+                handler.postDelayed(this, 15_000L);
+            }
+        };
+        handler.post(beat);
+    }
+
+    /** 按配置的保留天数清理事件片段与录播课。 */
+    private void pruneExpired() {
+        try {
+            int days = cfgInt("rec_event_keep_days", 30);
+            if (days > 0) {
+                pruneDir(eventDir, days);
+            }
+            int ldays = cfgInt("rec_lesson_keep_days", 0);
+            if (ldays > 0) {
+                pruneDir(lessonDir, ldays);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void pruneDir(File dir, int days) {
+        long cut = System.currentTimeMillis() - days * 24L * 3600_000L;
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return;
+        }
+        for (File f : fs) {
+            if (f.getName().endsWith(".mp4") && f.lastModified() < cut) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+
+    /** 写心跳。{@code clean=true} 表示正常退出（此时不判定为异常）。 */
+    public void writeHeartbeat(final boolean clean) {
+        if (!running) {
+            return;
+        }
+        try {
+            File hb = new File(ctx.getFilesDir(), "rec/heartbeat");
+            String s = System.currentTimeMillis() + "," + (clean ? "clean" : "alive");
+            RandomAccessFile f = new RandomAccessFile(hb, "rw");
+            f.setLength(0);
+            f.write(s.getBytes("UTF-8"));
+            f.getFD().sync();
+            f.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------ 导出
+
+    /**
+     * 把事件/录播课文件导出到手机公共目录（下载文件夹），方便插电脑拷走。
+     *
+     * <p>API 29+ 用 MediaStore 写进 Movies/班级叫号器；API 21~28 直接写到
+     * {@code /sdcard/Download/班级叫号器录像/}。
+     *
+     * @return 成功时的落盘位置描述
+     */
+    public String export(String kind, String name) throws Exception {
+        File dir = "lesson".equals(kind) ? lessonDir : eventDir;
+        File src = new File(dir, name);
+        if (!src.exists()) {
+            throw new IllegalArgumentException("文件不存在：" + name);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name);
+            cv.put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+            cv.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_MOVIES + "/班级叫号器");
+            android.net.Uri uri = ctx.getContentResolver().insert(
+                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) {
+                throw new java.io.IOException("无法在相册里创建文件");
+            }
+            java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri);
+            java.io.FileInputStream in = new java.io.FileInputStream(src);
+            try {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                }
+                os.flush();
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    os.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            Store.get().log("rec.export", "已导出到相册：Movies/班级叫号器/" + name);
+            return "相册/Movies/班级叫号器/" + name;
+        }
+        File outDir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), "班级叫号器录像");
+        if (!outDir.exists() && !outDir.mkdirs()) {
+            throw new java.io.IOException("无法创建目录：" + outDir);
+        }
+        File dst = new File(outDir, name);
+        java.io.FileInputStream in = new java.io.FileInputStream(src);
+        java.io.FileOutputStream os = new java.io.FileOutputStream(dst);
+        try {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+            os.flush();
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                os.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        Store.get().log("rec.export", "已导出：" + dst.getAbsolutePath());
+        return dst.getAbsolutePath();
+    }
+
+    // ------------------------------------------------------------------ 统计
+
+    /** 当前状态（给设置页与网页用）。 */
+    public JSONObject status() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("on", enabled);
+            o.put("running", running);
+            o.put("width", width);
+            o.put("height", height);
+            o.put("fps", fps);
+            o.put("bps", bitrate);
+            o.put("seg_sec", segSec);
+            o.put("pre_sec", preSec);
+            o.put("post_sec", postSec);
+            o.put("frames", frameCount);
+            o.put("segs", segs.size());
+            o.put("ring_bytes", dirSize(ringDir));
+            o.put("events", eventCount());
+            o.put("events_bytes", dirSize(eventDir));
+            o.put("synthetic", synthOn);
+            o.put("last_error", lastError);
+            o.put("error", lastError);
+            o.put("free_bytes", freeBytes());
+            o.put("est", estimate());
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
+    /** 存储估算：码率 → 每小时/每天占用 → 还能录多久。 */
+    public JSONObject estimate() {
+        JSONObject o = new JSONObject();
+        try {
+            long bytesPerSec = bitrate / 8L;
+            long perHour = bytesPerSec * 3600L;
+            long perDay = perHour * 24L;
+            long free = freeBytes();
+            o.put("bps", bitrate);
+            o.put("bytes_per_hour", perHour);
+            o.put("bytes_per_day", perDay);
+            o.put("ring_bytes", bytesPerSec * preSec);
+            o.put("event_bytes_each", bytesPerSec * (preSec + postSec));
+            double days = perDay > 0 ? (free * 0.8) / (double) perDay : 0;
+            o.put("days_24h", Math.round(days * 10) / 10.0);
+            long need2 = perDay * 2;
+            o.put("need_2days", need2);
+            o.put("enough_2days", free * 0.8 >= need2);
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
+    public long freeBytes() {
+        try {
+            File f = Environment.getDataDirectory();
+            return f.getUsableSpace();
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private long dirSize(File d) {
+        long n = 0;
+        File[] fs = d.listFiles();
+        if (fs != null) {
+            for (File f : fs) {
+                if (f.isFile()) {
+                    n += f.length();
+                }
+            }
+        }
+        return n;
+    }
+
+    private int eventCount() {
+        File[] fs = eventDir.listFiles();
+        if (fs == null) {
+            return 0;
+        }
+        int n = 0;
+        for (File f : fs) {
+            if (f.getName().endsWith(".mp4")) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 事件列表（按时间倒序）。 */
+    public JSONArray listEvents() {
+        JSONArray arr = new JSONArray();
+        File[] fs = eventDir.listFiles();
+        if (fs == null) {
+            return arr;
+        }
+        List<File> list = new ArrayList<File>();
+        for (File f : fs) {
+            if (f.getName().endsWith(".mp4")) {
+                list.add(f);
+            }
+        }
+        Collections.sort(list, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        for (File f : list) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", f.getName());
+                o.put("size", f.length());
+                o.put("at", f.lastModified());
+                o.put("kind", "event");
+                arr.put(o);
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    public File eventDir() {
+        return eventDir;
+    }
+
+    public File ringDir() {
+        return ringDir;
+    }
+
+    public File lessonDir() {
+        return lessonDir;
+    }
+
+    // ------------------------------------------------------------------ 内部类型
+
+    static final class Seg {
+        final File file;
+        final long startMs;
+        volatile boolean locked = false;
+        volatile String eventId;
+
+        Seg(File f, long start) {
+            this.file = f;
+            this.startMs = start;
+        }
+
+        volatile long endMs = 0;
+
+        long endMs() {
+            return endMs > startMs ? endMs : startMs + 5000;
+        }
+    }
+
+    static final class Event {
+        String id;
+        String type;
+        long at;
+        int preSec;
+        int postSec;
+        String file;
+        long size;
+        int segments;
+
+        JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", id);
+                o.put("type", type);
+                o.put("at", at);
+                o.put("file", file);
+                o.put("size", size);
+                o.put("segments", segments);
+            } catch (Throwable ignored) {
+            }
+            return o;
+        }
+    }
+}

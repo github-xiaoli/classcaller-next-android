@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>录制与回放 · 班级叫号器</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --ink:#1f2430; --muted:#6b7280;
+    --blue:#1d4ed8; --blue-soft:#dbeafe; --red:#b91c1c; --green:#15803d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.55 system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+  header{background:linear-gradient(90deg,#1e293b,#334155);color:#fff;padding:14px 18px;
+         display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header a{color:#c7d2fe;text-decoration:none;font-size:14px}
+  header a:hover{color:#fff}
+  .wrap{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+        padding:16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+  .card h2 .dot{width:8px;height:8px;border-radius:50%;background:#9ca3af}
+  .card h2 .dot.on{background:#22c55e}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .kv div{background:#f9fafb;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .kv b{display:block;font-size:17px;font-weight:600}
+  .kv span{color:var(--muted);font-size:12px}
+  button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 14px;
+         font-size:14px;cursor:pointer;color:var(--ink)}
+  button:hover{border-color:#c7cdd6}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  button.danger{background:var(--red);border-color:var(--red);color:#fff}
+  button.ghost{background:var(--blue-soft);border-color:#bfdbfe;color:#1e40af}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input[type=range]{width:100%}
+  ul.files{list-style:none;margin:0;padding:0}
+  ul.files li{display:flex;align-items:center;gap:12px;padding:10px 0;
+              border-bottom:1px solid var(--line)}
+  ul.files li:last-child{border-bottom:none}
+  ul.files .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+                 font-variant-numeric:tabular-nums}
+  ul.files .meta{color:var(--muted);font-size:12px;white-space:nowrap}
+  .warn{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:9px;
+        padding:10px 12px;font-size:13px;margin-top:10px}
+  .ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;border-radius:9px;
+      padding:10px 12px;font-size:13px;margin-top:10px}
+  .empty{color:var(--muted);font-size:13px;padding:8px 0}
+  video{width:100%;max-height:56vh;background:#000;border-radius:10px;margin-top:12px}
+  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:999px;
+       background:#eef2ff;color:#3730a3;margin-right:6px}
+  .tag.power{background:#fee2e2;color:#991b1b}
+  .tag.motion{background:#ffedd5;color:#9a3412}
+  .tag.unlock{background:#ede9fe;color:#5b21b6}
+  .tag.exit{background:#e0f2fe;color:#075985}
+  .tag.lesson{background:#dcfce7;color:#166534}
+</style>
+</head>
+<body>
+<header>
+  <h1>录制与回放</h1>
+  <a href="/">← 返回叫号</a>
+  <a href="/monitor">监控</a>
+  <a href="/settings">设置</a>
+</header>
+
+<div class="wrap">
+
+  <div id="alarmBanner" class="card" hidden
+       style="background:#b91c1c;color:#fff;border-color:#991b1b">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <b style="font-size:17px">⚠ 电源被断开</b>
+      <span style="flex:1">设备正在报警，请到现场插回电源线（或在手机点「停止」）。</span>
+      <button id="btnStopAlarm2" class="ghost">远程停止报警</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="dot" id="dot"></span>录制状态</h2>
+    <div class="kv" id="statusBox"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="btnToggle" class="primary">开启录制</button>
+      <button id="btnSnap" class="ghost">立即存一段（手动）</button>
+      <button id="btnStopAlarm" class="danger" hidden>停止断电告警</button>
+    </div>
+    <div id="statusMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>存储估算</h2>
+    <div class="row" style="justify-content:space-between">
+      <div style="flex:1;min-width:240px">
+        <div style="font-size:13px;color:var(--muted)">视频码率 <b id="bpsLabel">1.2 Mbps</b></div>
+        <input type="range" id="bps" min="600000" max="4000000" step="200000" value="1200000">
+      </div>
+      <div style="min-width:160px;text-align:right">
+        <div style="font-size:13px;color:var(--muted)">每小时约</div>
+        <b id="perHour" style="font-size:19px">—</b>
+      </div>
+    </div>
+    <div class="kv" id="estBox" style="margin-top:12px"></div>
+    <div id="estMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>录播课</h2>
+    <div class="row">
+      <input id="lessonName" placeholder="课程名称（可留空）"
+             style="flex:1;min-width:200px;padding:9px 11px;border:1px solid var(--line);border-radius:9px">
+      <button id="btnLesson" class="primary">开始录课</button>
+    </div>
+    <ul class="files" id="lessonList" style="margin-top:12px"></ul>
+  </div>
+
+  <div class="card">
+    <h2>连续录像（常规监控回放）</h2>
+    <div class="row">
+      <span style="font-size:13px;color:var(--muted)">保留天数：</span>
+      <select id="contDays" style="padding:8px 10px;border:1px solid var(--line);border-radius:9px">
+        <option value="0">关闭（只保留 3 分钟环形缓冲）</option>
+        <option value="1">1 天</option>
+        <option value="2">2 天</option>
+        <option value="3">3 天</option>
+        <option value="7">7 天</option>
+      </select>
+      <button id="btnContSave" class="ghost">保存</button>
+    </div>
+    <div id="contMsg"></div>
+    <ul class="files" id="segList" style="margin-top:12px"></ul>
+  </div>
+
+  <div class="card">
+    <h2>事故片段</h2>
+    <ul class="files" id="eventList"></ul>
+    <video id="player" controls playsinline hidden></video>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+  let status = null;
+  let lessonOn = false;
+
+  function fmtBytes(n){
+    if (!n) return '0 B';
+    const u = ['B','KB','MB','GB','TB'];
+    let i = 0, v = n;
+    while (v >= 1024 && i < u.length - 1){ v /= 1024; i++; }
+    return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + u[i];
+  }
+  function fmtTime(ms){
+    const d = new Date(ms);
+    const p = (x) => String(x).padStart(2,'0');
+    return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' '
+         + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function kindTag(name){
+    if (name.indexOf('lesson_') === 0) return '<span class="tag lesson">录课</span>';
+    if (name.indexOf('power') > 0)  return '<span class="tag power">断电</span>';
+    if (name.indexOf('motion') > 0) return '<span class="tag motion">画面突变</span>';
+    if (name.indexOf('unlock') > 0) return '<span class="tag unlock">解除限制</span>';
+    if (name.indexOf('exit') > 0)   return '<span class="tag exit">异常退出</span>';
+    if (name.indexOf('sound') > 0)  return '<span class="tag">声响</span>';
+    return '<span class="tag">事件</span>';
+  }
+
+  async function rpc(cmd, payload){
+    const r = await fetch('/api/rpc', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      credentials: 'same-origin',
+      body: JSON.stringify({cmd: cmd, payload: payload || {}})
+    });
+    const j = await r.json();
+    if (j && j.error) throw new Error(j.error.message || j.error);
+    return j.data || j;
+  }
+
+  function renderStatus(s){
+    status = s;
+    const on = !!s.on;
+    $('dot').className = 'dot' + (on ? ' on' : '');
+    $('btnToggle').textContent = on ? '关闭录制' : '开启录制';
+    $('statusBox').innerHTML = [
+      ['状态', on ? '录制中' : '未开启'],
+      ['分辨率', (s.width||0) + '×' + (s.height||0)],
+      ['帧率', (s.fps||0) + ' fps'],
+      ['码率', Math.round((s.bps||0)/1000) + ' kbps'],
+      ['环形缓冲', (s.pre_sec||0) + ' 秒 / ' + (s.segs||0) + ' 段'],
+      ['事件片段', (s.events||0) + ' 个'],
+      ['剩余空间', fmtBytes(s.free_bytes)],
+    ].map(([k,v]) => '<div><b>'+v+'</b><span>'+k+'</span></div>').join('');
+    $('btnStopAlarm').hidden = !s.alarm;
+    $('alarmBanner').hidden = !s.alarm;
+    $('statusMsg').innerHTML = s.error
+      ? '<div class="warn">' + s.error + '</div>' : '';
+    if (s.bps) { $('bps').value = s.bps; $('bpsLabel').textContent = (s.bps/1000000).toFixed(1) + ' Mbps'; }
+    renderEst(s.est || {});
+  }
+
+  function renderEst(e){
+    if (!e || !e.bytes_per_day) return;
+    $('perHour').textContent = fmtBytes(e.bytes_per_hour);
+    $('estBox').innerHTML = [
+      ['每小时', fmtBytes(e.bytes_per_hour)],
+      ['24 小时', fmtBytes(e.bytes_per_day)],
+      ['环形缓冲占用', fmtBytes(e.ring_bytes)],
+      ['单次事件', fmtBytes(e.event_bytes_each)],
+      ['按当前设置可录', (e.days_24h||0) + ' 天'],
+    ].map(([k,v]) => '<div><b>'+v+'</b><span>'+k+'</span></div>').join('');
+    $('estMsg').innerHTML = e.enough_2days
+      ? '<div class="ok">按 2 天连续录像估算，空间充足（需 ' + fmtBytes(e.need_2days) + '）</div>'
+      : '<div class="warn">连续录 2 天需要 ' + fmtBytes(e.need_2days)
+        + '，当前剩余空间不够。建议降低码率或缩短保留天数。</div>';
+  }
+
+  function fileRow(f, lessons){
+    const li = document.createElement('li');
+    const url = '/rec/' + (lessons ? 'lesson' : 'event') + '/' + encodeURIComponent(f.name);
+    li.innerHTML = '<span class="name">' + kindTag(f.name) + f.name + '</span>'
+      + '<span class="meta">' + fmtBytes(f.size) + ' · ' + fmtTime(f.at) + '</span>';
+    const play = document.createElement('button');
+    play.textContent = '播放';
+    play.onclick = () => {
+      const v = $('player');
+      v.hidden = false;
+      v.src = url;
+      v.play().catch(()=>{});
+      v.scrollIntoView({behavior:'smooth', block:'center'});
+    };
+    const dl = document.createElement('button');
+    dl.textContent = '下载';
+    dl.onclick = () => {
+      const a = document.createElement('a');
+      a.href = url; a.download = f.name;
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    const ex = document.createElement('button');
+    ex.textContent = '导出';
+    ex.title = '导出到手机（相册或下载目录），方便插电脑拷走';
+    ex.onclick = async () => {
+      try {
+        const r = await rpc('rec.export', {kind: lessons ? 'lesson' : 'event', name: f.name});
+        alert('已导出到：\n' + r.path);
+      } catch (e) { alert('导出失败：' + e.message); }
+    };
+    li.appendChild(play);
+    li.appendChild(dl);
+    li.appendChild(ex);
+    return li;
+  }
+
+  async function loadSegments(){
+    try {
+      const d = await rpc('rec.segments', {limit: 60});
+      const list = d.segments || [];
+      const box = $('segList');
+      box.innerHTML = '';
+      if (!list.length) {
+        box.innerHTML = '<div class="empty">当前没有可回放的分段（未开启录制，或环形窗口还没写出来）。</div>';
+        return;
+      }
+      list.forEach(f => {
+        const li = document.createElement('li');
+        const url = '/rec/ring/' + encodeURIComponent(f.name);
+        li.innerHTML = '<span class="name">' + f.name + '</span>'
+          + '<span class="meta">' + fmtBytes(f.size) + ' · ' + fmtTime(f.at) + '</span>';
+        const play = document.createElement('button');
+        play.textContent = '播放';
+        play.onclick = () => {
+          const v = $('player');
+          v.hidden = false; v.src = url; v.play().catch(()=>{});
+          v.scrollIntoView({behavior:'smooth', block:'center'});
+        };
+        li.appendChild(play);
+        box.appendChild(li);
+      });
+    } catch (e) {}
+  }
+
+  async function loadFiles(){
+    const d = await rpc('rec.events');
+    const ev = d.events || [], ls = d.lessons || [];
+    $('eventList').innerHTML = '';
+    $('lessonList').innerHTML = '';
+    if (!ev.length) $('eventList').innerHTML = '<div class="empty">还没有事故片段。</div>';
+    ev.forEach(f => $('eventList').appendChild(fileRow(f, false)));
+    if (!ls.length) $('lessonList').innerHTML = '<div class="empty">还没有录播课。</div>';
+    ls.forEach(f => $('lessonList').appendChild(fileRow(f, true)));
+  }
+
+  async function refresh(){
+    try {
+      const s = await rpc('rec.status');
+      renderStatus(s);
+      await loadFiles();
+      await loadSegments();
+    } catch (e) {
+      $('statusMsg').innerHTML = '<div class="warn">' + e.message + '</div>';
+    }
+  }
+
+  $('btnToggle').onclick = async () => {
+    if (!status) return;
+    await rpc('rec.set', {rec_on: !status.on});
+    refresh();
+  };
+  $('btnSnap').onclick = async () => {
+    await rpc('rec.trigger', {type: 'manual'});
+    setTimeout(refresh, 800);
+  };
+  $('btnContSave').onclick = async () => {
+    await rpc('rec.set', {rec_cont_days: Number($('contDays').value)});
+    $('contMsg').innerHTML = '<div class="ok">已保存：连续录像保留 '
+      + ($('contDays').value === '0' ? '关闭' : $('contDays').value + ' 天') + '</div>';
+    refresh();
+  };
+  $('btnStopAlarm').onclick = async () => {
+    await rpc('rec.alarm.stop');
+    refresh();
+  };
+  $('btnStopAlarm2').onclick = async () => {
+    await rpc('rec.alarm.stop');
+    refresh();
+  };
+  $('bps').oninput = () => {
+    $('bpsLabel').textContent = ($('bps').value/1000000).toFixed(1) + ' Mbps';
+  };
+  $('bps').onchange = async () => {
+    await rpc('rec.set', {rec_bps: Number($('bps').value)});
+    refresh();
+  };
+  $('btnLesson').onclick = async () => {
+    if (!lessonOn) {
+      const name = $('lessonName').value.trim();
+      await rpc('rec.lesson.start', {name: name});
+      lessonOn = true;
+      $('btnLesson').textContent = '结束录课';
+      $('btnLesson').className = 'danger';
+    } else {
+      const r = await rpc('rec.lesson.stop');
+      lessonOn = false;
+      $('btnLesson').textContent = '开始录课';
+      $('btnLesson').className = 'primary';
+      if (!r.file) alert('录课结束，但没有生成文件（可能时长太短）');
+    }
+    refresh();
+  };
+
+  refresh();
+  setInterval(refresh, 5000);
+})();
+</script>
+</body>
+</html>

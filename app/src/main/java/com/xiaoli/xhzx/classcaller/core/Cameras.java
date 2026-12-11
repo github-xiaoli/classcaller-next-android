@@ -193,6 +193,11 @@ public final class Cameras {
                             Camera.Parameters pp = cam.getParameters();
                             int w = pp.getPreviewSize().width;
                             int h = pp.getPreviewSize().height;
+                            // 录制抽帧：把原始 NV21 交给录制引擎（它会自己拷贝/编码，不阻塞这里）
+                            try {
+                                Rec.tapFrame(data, w, h, now);
+                            } catch (Throwable ignored) {
+                            }
                             YuvImage yuv = new YuvImage(data, ImageFormat.NV21, w, h, null);
                             ByteArrayOutputStream bos = new ByteArrayOutputStream();
                             yuv.compressToJpeg(new Rect(0, 0, w, h), jpegQuality(quality), bos);

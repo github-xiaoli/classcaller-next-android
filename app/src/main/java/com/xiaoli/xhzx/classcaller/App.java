@@ -45,5 +45,17 @@ public class App extends Application {
         } catch (Throwable e) {
             android.util.Log.w("App", "空闲回落启动失败", e);
         }
+        // 录制引擎：常开环形缓冲 + 事故定格。是否真的编码由配置项 rec_on 决定。
+        try {
+            com.xiaoli.xhzx.classcaller.core.Rec.get(this).start();
+        } catch (Throwable e) {
+            android.util.Log.w("App", "录制引擎启动失败", e);
+        }
+        // 电源守护：拔掉充电线 → 语音告警 + 触发事故录像
+        try {
+            com.xiaoli.xhzx.classcaller.core.PowerWatch.start(this);
+        } catch (Throwable e) {
+            android.util.Log.w("App", "电源守护启动失败", e);
+        }
     }
 }

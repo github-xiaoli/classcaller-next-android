@@ -83,6 +83,14 @@ public class SettingsTab {
     public SettingsTab(Activity a) {
         this.a = a;
         root = LayoutInflater.from(a).inflate(R.layout.tab_settings, null, false);
+        // 录制 / 事故录像 / 录播课的设置区，直接拼在设置页的滚动容器里
+        try {
+            View anchorView = root.findViewById(R.id.priv_clear);
+            if (anchorView != null && anchorView.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) anchorView.getParent()).addView(buildRecSection(a));
+            }
+        } catch (Throwable ignored) {
+        }
 
         phrase = (EditText) root.findViewById(R.id.set_phrase);
         phrasePreview = (TextView) root.findViewById(R.id.set_phrase_preview);
@@ -963,6 +971,10 @@ public class SettingsTab {
                     @Override
                     public void run() {
                         if (r.optBoolean("ok")) {
+                            try {
+                                Cfg.get(a).update(kvOne("rec_unlocked", false));
+                            } catch (Throwable ignored) {
+                            }
                             Ui.toast(a, "保护已应用");
                             try {
                                 if (privKiosk.isChecked() && android.os.Build.VERSION.SDK_INT >= 21
@@ -987,33 +999,117 @@ public class SettingsTab {
         }).start();
     }
 
+    /**
+     * 「解除限制」。
+     *
+     * <p>规则（产品要求）：
+     * <ul>
+     *   <li>没设密码 → 可以解除，但<b>静默录一段事故录像</b>（界面不提示"正在录像"）；</li>
+     *   <li>设了密码 → 输对密码才解除，<b>不录像</b>；</li>
+     *   <li>解除后<b>真退出</b> App，不会自动回来，需要老师手动重新打开并重新应用保护。</li>
+     * </ul>
+     */
     private void clearProtection() {
-        Ui.confirm(a, "撤销限制", "撤销后会恢复成普通手机（可改音量、可装应用等）。继续？",
-                new Runnable() {
+        String pwd = "";
+        try {
+            pwd = Cfg.get(a).str("rec_unlock_pwd");
+        } catch (Throwable ignored) {
+        }
+        if (pwd == null || pwd.trim().length() == 0) {
+            Ui.confirm(a, "撤销限制",
+                    "撤销后会恢复成普通手机（可改音量、可装应用等）。继续？",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            doRevoke(true);
+                        }
+                    });
+        } else {
+            askPassword(pwd);
+        }
+    }
+
+    /** 设置了密码时的校验框。 */
+    private void askPassword(final String expect) {
+        final android.widget.EditText et = new android.widget.EditText(a);
+        et.setHint("输入解除密码");
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(a)
+                .setTitle("需要密码")
+                .setMessage("输入解除限制的密码")
+                .setView(et)
+                .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String input = et.getText() == null ? "" : et.getText().toString().trim();
+                        if (expect.equals(input)) {
+                            doRevoke(false);   // 密码正确：不录像
+                        } else {
+                            Ui.toast(a, "密码不正确");
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * 真正执行撤销。
+     *
+     * @param record true = 静默录一段事故录像（无密码路径）
+     */
+    private void doRevoke(final boolean record) {
+        if (record) {
+            try {
+                com.xiaoli.xhzx.classcaller.core.Rec.get(a).trigger("unlock");
+            } catch (Throwable ignored) {
+            }
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                // 这是我们自己主动退出，先写一条"干净心跳"，
+                // 免得下次开机把它误判成"异常退出"（解除限制本身已单独记一条事件）
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Rec.get(a).writeHeartbeat(true);
+                } catch (Throwable ignored) {
+                }
+                final JSONObject r = Priv.clear(a);
+                try {
+                    Cfg.get(a).update(new java.util.HashMap<String, Object>() {{
+                        put("rec_unlocked", true);
+                    }});
+                } catch (Throwable ignored) {
+                }
+                Ui.run(new Runnable() {
                     @Override
                     public void run() {
-                        new Thread(new Runnable() {
+                        Ui.toast(a, r.optBoolean("ok") ? "限制已撤销"
+                                : ("撤销失败：" + r.optString("error")));
+                        try {
+                            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                                ((MainActivity) a).stopLockTask();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        // 真退出：关掉所有界面并结束进程（不会自动拉起，需手动重开）
+                        try {
+                            a.finishAffinity();
+                        } catch (Throwable ignored) {
+                        }
+                        android.os.Handler h = new android.os.Handler(
+                                android.os.Looper.getMainLooper());
+                        h.postDelayed(new Runnable() {
                             @Override
                             public void run() {
-                                final JSONObject r = Priv.clear(a);
-                                Ui.run(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        Ui.toast(a, r.optBoolean("ok") ? "限制已撤销"
-                                                : ("撤销失败：" + r.optString("error")));
-                                        try {
-                                            if (android.os.Build.VERSION.SDK_INT >= 21) {
-                                                ((MainActivity) a).stopLockTask();
-                                            }
-                                        } catch (Throwable ignored) {
-                                        }
-                                        refreshPriv();
-                                    }
-                                });
+                                android.os.Process.killProcess(android.os.Process.myPid());
                             }
-                        }).start();
+                        }, 600);
                     }
                 });
+            }
+        }).start();
     }
 
     /** 权限状态：设置页顶部那行字。 */
@@ -1231,5 +1327,213 @@ public class SettingsTab {
                         .show();
             }
         });
+    }
+
+    // ---------------------------------------------------------------- 录制设置区
+
+    /** 用代码拼出「录制与事故录像」设置区（不动 XML 布局，避免破坏原有排版）。 */
+    private android.view.View buildRecSection(final Activity a) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(a);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, pad, pad, pad);
+        box.setBackgroundColor(0xFFF8FAFC);
+
+        android.widget.TextView title = new android.widget.TextView(a);
+        title.setText("录制与事故录像");
+        title.setTextSize(17);
+        title.setTextColor(0xFF1F2430);
+        box.addView(title);
+
+        final android.widget.CheckBox on = check(a, "开启录制（常开环形缓冲，只留最近 3 分钟）",
+                Cfg.get(a).bool("rec_on"));
+        final android.widget.CheckBox powerAlarm = check(a, "断电警报（拔掉充电线时语音提醒插回）",
+                Cfg.get(a).bool("rec_power_alarm"));
+        final android.widget.CheckBox soundOn = check(a, "异常声响触发录像",
+                Cfg.get(a).bool("rec_sound_on"));
+        final android.widget.CheckBox motionOn = check(a, "画面突变触发录像",
+                Cfg.get(a).bool("rec_motion_on"));
+        box.addView(on);
+        box.addView(powerAlarm);
+        box.addView(soundOn);
+        box.addView(motionOn);
+
+        android.widget.TextView sensLabel = new android.widget.TextView(a);
+        sensLabel.setText("触发灵敏度：0 保守 · 1 中等 · 2 灵敏");
+        sensLabel.setTextSize(13);
+        sensLabel.setPadding(0, dp(10), 0, 0);
+        box.addView(sensLabel);
+        final android.widget.SeekBar sens = new android.widget.SeekBar(a);
+        sens.setMax(2);
+        sens.setProgress(Math.max(0, Math.min(2, Cfg.get(a).num("rec_motion_sensitivity"))));
+        box.addView(sens);
+
+        final android.widget.EditText keep = new android.widget.EditText(a);
+        keep.setHint("事故片段保留天数");
+        keep.setText(String.valueOf(Cfg.get(a).num("rec_event_keep_days")));
+        keep.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(keep);
+
+        final android.widget.EditText cont = new android.widget.EditText(a);
+        cont.setHint("连续录像保留天数（0 = 只保留 3 分钟环形）");
+        cont.setText(String.valueOf(Cfg.get(a).num("rec_cont_days")));
+        cont.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(cont);
+
+        final android.widget.TextView est = new android.widget.TextView(a);
+        est.setTextSize(13);
+        est.setTextColor(0xFF6B7280);
+        est.setPadding(0, dp(8), 0, dp(8));
+        est.setText("存储估算：--");
+        box.addView(est);
+
+        android.widget.Button save = new android.widget.Button(a);
+        save.setText("保存录制设置");
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                java.util.Map<String, Object> m = new java.util.HashMap<String, Object>();
+                m.put("rec_power_alarm", powerAlarm.isChecked());
+                m.put("rec_sound_on", soundOn.isChecked());
+                m.put("rec_motion_on", motionOn.isChecked());
+                m.put("rec_motion_sensitivity", sens.getProgress());
+                try {
+                    m.put("rec_event_keep_days",
+                            Integer.parseInt(keep.getText().toString().trim()));
+                } catch (Exception ignored) {
+                }
+                try {
+                    m.put("rec_cont_days",
+                            Integer.parseInt(cont.getText().toString().trim()));
+                } catch (Exception ignored) {
+                }
+                Cfg.get(a).update(m);
+                com.xiaoli.xhzx.classcaller.core.Rec.get(a).setEnabled(on.isChecked());
+                Ui.toast(a, "录制设置已保存");
+                refreshEstimate(est);
+            }
+        });
+        box.addView(save);
+
+        // ---- 解除限制密码 ----
+        android.widget.TextView pwdTitle = new android.widget.TextView(a);
+        pwdTitle.setText("解除限制密码");
+        pwdTitle.setTextSize(15);
+        pwdTitle.setPadding(0, dp(16), 0, dp(4));
+        box.addView(pwdTitle);
+
+        final android.widget.TextView pwdHint = new android.widget.TextView(a);
+        pwdHint.setTextSize(12);
+        pwdHint.setTextColor(0xFF6B7280);
+        box.addView(pwdHint);
+        updatePwdHint(pwdHint, a);
+
+        final android.widget.EditText pwd = new android.widget.EditText(a);
+        pwd.setHint("4~6 位数字（留空表示不设密码）");
+        pwd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        box.addView(pwd);
+
+        android.widget.Button pwdSave = new android.widget.Button(a);
+        pwdSave.setText("保存密码");
+        pwdSave.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String np = pwd.getText() == null ? "" : pwd.getText().toString().trim();
+                Cfg.get(a).update(kvOne("rec_unlock_pwd", np));
+                pwd.setText("");
+                updatePwdHint(pwdHint, a);
+                Ui.toast(a, np.length() == 0 ? "已取消密码（解除时会静默录像）"
+                        : "密码已设置（输对密码解除不录像）");
+            }
+        });
+        box.addView(pwdSave);
+
+        android.widget.Button pwdReset = new android.widget.Button(a);
+        pwdReset.setText("重置密码（不需旧密码，但会静默录一段）");
+        pwdReset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Cfg.get(a).update(kvOne("rec_unlock_pwd", ""));
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Rec.get(a).trigger("unlock");
+                } catch (Throwable ignored) {
+                }
+                updatePwdHint(pwdHint, a);
+                Ui.toast(a, "密码已重置");
+            }
+        });
+        box.addView(pwdReset);
+
+        android.widget.Button open = new android.widget.Button(a);
+        open.setText("打开录制与回放页面");
+        open.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    String ip = com.xiaoli.xhzx.classcaller.core.NetUtil.primaryIp();
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("http://" + ip + ":" + com.xiaoli.xhzx.classcaller.http.LocalHttp.port() + "/rec"));
+                    a.startActivity(i);
+                } catch (Throwable e) {
+                    Ui.toast(a, "打不开：" + e.getMessage());
+                }
+            }
+        });
+        box.addView(open);
+
+        refreshEstimate(est);
+        return box;
+    }
+
+    private void updatePwdHint(android.widget.TextView tv, Activity a) {
+        String p = Cfg.get(a).str("rec_unlock_pwd");
+        boolean set = p != null && p.trim().length() > 0;
+        tv.setText(set ? "当前：已设密码（输对密码解除限制，不录像）"
+                : "当前：无密码（任何人可解除，但会静默录一段事故录像）");
+    }
+
+    private void refreshEstimate(final android.widget.TextView tv) {
+        try {
+            org.json.JSONObject e = com.xiaoli.xhzx.classcaller.core.Rec.get(a).estimate();
+            long perHour = e.optLong("bytes_per_hour");
+            long perDay = e.optLong("bytes_per_day");
+            long free = com.xiaoli.xhzx.classcaller.core.Rec.get(a).freeBytes();
+            tv.setText("存储估算：每小时 " + mb(perHour) + "，24 小时 " + mb(perDay)
+                    + "；剩余空间 " + mb(free)
+                    + "；按当前设置可录约 " + e.optDouble("days_24h", 0) + " 天"
+                    + (e.optBoolean("enough_2days") ? "" : "（不足 2 天，建议降码率）"));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String mb(long bytes) {
+        if (bytes <= 0) {
+            return "0 MB";
+        }
+        double gb = bytes / 1024.0 / 1024.0 / 1024.0;
+        if (gb >= 1) {
+            return String.format(java.util.Locale.US, "%.1f GB", gb);
+        }
+        return String.format(java.util.Locale.US, "%.0f MB", bytes / 1024.0 / 1024.0);
+    }
+
+    private android.widget.CheckBox check(Activity a, String text, boolean checked) {
+        android.widget.CheckBox c = new android.widget.CheckBox(a);
+        c.setText(text);
+        c.setTextSize(14);
+        c.setChecked(checked);
+        return c;
+    }
+
+    private int dp(int v) {
+        return (int) (v * a.getResources().getDisplayMetrics().density);
+    }
+
+    private java.util.Map<String, Object> kvOne(String k, Object v) {
+        java.util.Map<String, Object> m = new java.util.HashMap<String, Object>();
+        m.put(k, v);
+        return m;
     }
 }

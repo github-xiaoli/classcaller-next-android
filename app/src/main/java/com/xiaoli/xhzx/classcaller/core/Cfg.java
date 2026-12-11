@@ -87,6 +87,24 @@ public final class Cfg {
         d.put("update_policy", "notify");
         d.put("beta_channel", false);   // 内测开关
 
+        // ---------- 录制（监控录像 / 事故录像 / 录播课） ----------
+        d.put("rec_on", false);              // 是否开启常开环形缓冲（默认关，老师自己开）
+        d.put("rec_bps", 1200000);           // 视频码率（bps），1.2Mbps ≈ 0.54GB/小时
+        d.put("rec_fps", 10);                // 录制帧率（低帧率省空间）
+        d.put("rec_seg_sec", 5);             // 分段长度（秒），越短越抗断电
+        d.put("rec_pre_sec", 180);           // 事件前窗口（秒），3 分钟
+        d.put("rec_post_sec", 180);          // 事件后继续录（秒），3 分钟
+        d.put("rec_cont_days", 0);         // 连续录像保留天数，0=只做 3 分钟环形
+        d.put("rec_event_keep_days", 30);    // 事件片段保留天数
+        d.put("rec_lesson_keep_days", 0);    // 录播课保留天数，0=不自动删
+        d.put("rec_motion_sensitivity", 1);  // 画面突变灵敏度 0保守 1中等 2灵敏
+        d.put("rec_sound_on", true);         // 异常声响触发
+        d.put("rec_sound_threshold", 70);    // 异常声响阈值（0~100）
+        d.put("rec_motion_on", true);        // 画面突变触发
+        d.put("rec_power_alarm", true);      // 断电警报（默认开）
+        d.put("rec_unlocked", false);        // 是否已经被「解除限制」（解除后不自动拉起）
+        d.put("rec_unlock_pwd", "");         // 「解除限制」密码，空=无密码
+        d.put("rec_unlock_notice", true);    // 网页端是否提示设备被解除限制
         d.put("lan_token", "");
         d.put("write_settings_asked", false);   // 是否已经引导过「修改系统设置」授权          // 局域网登录用的 Cookie，存起来重启后仍有效
         return d;
@@ -234,6 +252,31 @@ public final class Cfg {
                 } else if ("idle_return_min".equals(key)) {
                     lo = 1;
                     hi = 120;
+                } else if ("rec_bps".equals(key)) {
+                    // 码率是百万级，通用上限 100 会把它夹成 100
+                    lo = 100000;
+                    hi = 8000000;
+                } else if ("rec_pre_sec".equals(key) || "rec_post_sec".equals(key)) {
+                    lo = 0;
+                    hi = 600;
+                } else if ("rec_seg_sec".equals(key)) {
+                    lo = 2;
+                    hi = 30;
+                } else if ("rec_fps".equals(key)) {
+                    lo = 1;
+                    hi = 30;
+                } else if ("rec_cont_days".equals(key)) {
+                    lo = 0;
+                    hi = 30;
+                } else if ("rec_event_keep_days".equals(key) || "rec_lesson_keep_days".equals(key)) {
+                    lo = 0;
+                    hi = 3650;
+                } else if ("rec_sound_threshold".equals(key)) {
+                    lo = 0;
+                    hi = 100;
+                } else if ("rec_motion_sensitivity".equals(key)) {
+                    lo = 0;
+                    hi = 2;
                 }
                 if (iv < lo) {
                     iv = lo;
