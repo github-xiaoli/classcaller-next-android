@@ -1,8 +1,8 @@
 {
-  "version": "0.2.40",
+  "version": "0.2.41",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.40/ClassCaller-Android-v0.2.40-release.apk",
-  "size": 15945582,
-  "notes": "新增录制能力：3 分钟环形缓冲连续录像、事故定格（声响/画面突变/断电/异常退出/切后台）前后各 3 分钟合并成 MP4、录播课录制、断电语音警报 3 次+全屏告警+网页红色横幅、存储估算与码率设置、三路导出（网页播放/下载/相册）。设置改为二级菜单分类页；进设置与解除限制共用同一个管理密码（可重置，重置会静默录一段）。网页 /rec 支持本机与远端（P2P 分块拉取播放与下载）。开机软性拉回前台（非 Kiosk）；摄像头看门狗自动重开预览。",
-  "sha256": "27c54b4263e9d709435db4bd7110c101a346a038a243d6599da99961482536b7"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.41/ClassCaller-Android-v0.2.41-release.apk",
+  "size": 15947568,
+  "notes": "应用列表(网页抽屉)新增「录制与回放」入口；/rec 页远端也能用（P2P 分块拉取，可播放与下载）；设置改为二级菜单分类页；进设置与解除限制共用同一个管理密码；切后台按事故录像；开机软性拉回前台(非 Kiosk)；摄像头看门狗自动重开预览。其余同 0.2.40：环形缓冲连续录像、事故定格前后各 3 分钟、录播课、断电语音警报+全屏告警+网页横幅、存储估算、三路导出。",
+  "sha256": "101e7ed1a6c627f016cbe27d63dca0222cabeeba4ad132ed1631a94af2cff090"
 }
