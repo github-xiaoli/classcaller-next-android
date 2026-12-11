@@ -171,6 +171,9 @@
 
 </div>
 
+<script src="/static/config.js?v=3.4.0"></script>
+<script src="/static/p2p.js?v=3.4.0"></script>
+<script src="/static/cc.js?v=3.4.0"></script>
 <script>
 (function(){
   const $ = (id) => document.getElementById(id);
@@ -200,7 +203,13 @@
     return '<span class="tag">事件</span>';
   }
 
+  const REMOTE = !!(window.CC && CC.remote);
+
   async function rpc(cmd, payload){
+    // 远端（Pages 打开、经 P2P 连设备）走 CC.api；本机（设备自己的 8848）走 HTTP
+    if (window.CC && CC.api) {
+      return await CC.api(cmd, payload || {});
+    }
     const r = await fetch('/api/rpc', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -210,6 +219,34 @@
     const j = await r.json();
     if (j && j.error) throw new Error(j.error.message || j.error);
     return j.data || j;
+  }
+
+  /** 远端没有 /rec/ 静态路径，改为按块拉取后用 Blob 播放/下载。 */
+  async function fetchRemoteBlob(kind, name, onProgress){
+    const CH = 32 * 1024;
+    let offset = 0, total = 0;
+    const parts = [];
+    while (true) {
+      const d = await rpc('rec.chunk', {kind: kind, name: name, offset: offset, len: CH});
+      total = d.size || total;
+      if (d.data) {
+        const bin = atob(d.data);
+        const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        parts.push(u8);
+        offset += u8.length;
+      }
+      if (onProgress && total) onProgress(offset / total);
+      if (d.eof || !d.data) break;
+      if (offset > 200 * 1024 * 1024) break;
+    }
+    return new Blob(parts, {type: 'video/mp4'});
+  }
+
+  async function fileUrl(kind, name){
+    if (!REMOTE) return '/rec/' + kind + '/' + encodeURIComponent(name);
+    const blob = await fetchRemoteBlob(kind, name);
+    return URL.createObjectURL(blob);
   }
 
   function renderStatus(s){
@@ -271,18 +308,30 @@
       + '<span class="meta">' + fmtBytes(f.size) + ' · ' + fmtTime(f.at) + '</span>';
     const play = document.createElement('button');
     play.textContent = '播放';
-    play.onclick = () => {
+    play.onclick = async () => {
       const v = $('player');
       v.hidden = false;
-      v.src = url;
-      v.play().catch(()=>{});
       v.scrollIntoView({behavior:'smooth', block:'center'});
+      if (REMOTE) {
+        play.disabled = true; play.textContent = '拉取中…';
+        try { v.src = await fileUrl(lessons ? 'lesson' : 'event', f.name); }
+        finally { play.disabled = false; play.textContent = '播放'; }
+      } else {
+        v.src = url;
+      }
+      v.play().catch(()=>{});
     };
     const dl = document.createElement('button');
     dl.textContent = '下载';
-    dl.onclick = () => {
+    dl.onclick = async () => {
+      let href = url;
+      if (REMOTE) {
+        dl.disabled = true; dl.textContent = '拉取中…';
+        try { href = await fileUrl(lessons ? 'lesson' : 'event', f.name); }
+        finally { dl.disabled = false; dl.textContent = '下载'; }
+      }
       const a = document.createElement('a');
-      a.href = url; a.download = f.name;
+      a.href = href; a.download = f.name;
       document.body.appendChild(a); a.click(); a.remove();
     };
     const ex = document.createElement('button');

@@ -43,7 +43,6 @@ def prepare() -> None:
                    check=True)
     n = sum(len(files) for _d, _s, files in os.walk(OUT))
     print("远端版产物：%s（%d 个文件）" % (OUT, n))
-    strip_device_only(OUT)
     copy_version_json(OUT)
     bump_asset_version(OUT)
 

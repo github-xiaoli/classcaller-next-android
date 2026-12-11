@@ -212,6 +212,47 @@ public final class Api {
                 }
                 return one("config", cfg().update(patch));
             }
+            if ("rec.chunk".equals(c)) {
+                // 远端（浏览器通过 P2P）拉录像用：按块返回 base64，前端拼成 Blob 再播放/下载
+                String kind = p.optString("kind", "event");
+                String nm = p.optString("name", "");
+                if (nm.contains("..") || nm.contains("/") || nm.contains("\\")) {
+                    throw new ApiError("文件名不合法", "bad_name", 400);
+                }
+                Rec rr = Rec.get(ctx);
+                java.io.File dirF = "lesson".equals(kind) ? rr.lessonDir()
+                        : ("ring".equals(kind) ? rr.ringDir() : rr.eventDir());
+                java.io.File f = new java.io.File(dirF, nm);
+                if (!f.exists()) {
+                    throw new ApiError("文件不存在", "not_found", 404);
+                }
+                long off = Math.max(0, p.optLong("offset", 0));
+                int len = Math.min(48 * 1024, Math.max(1024, p.optInt("len", 32768)));
+                long total = f.length();
+                if (off >= total) {
+                    JSONObject o = new JSONObject();
+                    o.put("eof", true);
+                    o.put("size", total);
+                    o.put("data", "");
+                    return o;
+                }
+                int want = (int) Math.min(len, total - off);
+                byte[] buf = new byte[want];
+                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+                try {
+                    raf.seek(off);
+                    raf.readFully(buf);
+                } finally {
+                    try { raf.close(); } catch (Throwable ignored) {}
+                }
+                JSONObject o = new JSONObject();
+                o.put("eof", off + want >= total);
+                o.put("size", total);
+                o.put("offset", off);
+                o.put("len", want);
+                o.put("data", android.util.Base64.encodeToString(buf, android.util.Base64.NO_WRAP));
+                return o;
+            }
             if ("rec.export".equals(c)) {
                 JSONObject o = new JSONObject();
                 o.put("path", Rec.get(ctx).export(p.optString("kind", "event"),
