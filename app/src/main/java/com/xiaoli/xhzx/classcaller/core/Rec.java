@@ -102,11 +102,18 @@ public final class Rec {
 
     private byte[] nv12;          // 复用的转换缓冲
     private long frameCount = 0;
+    /** 诊断：排队进编码器 / 拿不到输入缓冲 / 编码器出帧 的计数 */
+    private volatile long encQueued = 0, encNoBuf = 0, encOut = 0, encWritten = 0;
+    private long encFrameIndex = 0;
     private volatile long tapCount = 0;
     private volatile String camError = "";
     private long lastVideoPtsUs = 0;
     /** 本段允许写入的最小 pts：切段时把更早的缓冲丢掉，否则时间戳倒退会让 MediaMuxer 报错。 */
     private long segMinPtsUs = 0;
+    /** 视频 PTS 的统一基准（跨分段不重置，否则新段会丢弃所有帧） */
+    private long ptsEpoch = 0;
+    /** 本段第一个样本的 PTS（写入时减掉，让每段都从 0 开始） */
+    private long segPtsBase = -1;
     /** MediaMuxer 不是线程安全的：音频线程和视频线程都要经这把锁写。 */
     private final Object muxLock = new Object();
     private long segSamples = 0;
@@ -266,6 +273,20 @@ public final class Rec {
     }
 
     /** 启动各类传感器（声响检测）。 */
+    /** 按当前配置开启/关闭声音录制（网页或面板改「录声音」后立即生效）。 */
+    public void reloadAudio() {
+        if (cfgBool("rec_audio", true)) {
+            if (!aRunning) {
+                startAudio();
+            }
+        } else {
+            if (aRunning) {
+                stopAudio();
+                Store.get().log("rec.audio", "已按配置关闭声音录制");
+            }
+        }
+    }
+
     private void startSensors() {
         // 【关键】摄像头会话平时是"有监控页才开"，录制必须自己把它拉起来，
         // 否则 setPreviewCallback 一次都不回调 → 录出来 0 帧。
@@ -309,9 +330,9 @@ public final class Rec {
             return;                      // 队列积压，丢帧保实时
         }
         System.arraycopy(nv21, 0, copy, 0, Math.min(nv21.length, copy.length));
-        // 帧差检测（便宜，直接在 NV21 上抽样算）
+        // 帧差检测（便宜，直接在 NV21 上抽样算）；开关关掉就完全不算
         try {
-            if (Motion.feed(copy, w, h, tsMs)) {
+            if (cfgBool("rec_motion_on", true) && Motion.feed(copy, w, h, tsMs)) {
                 trigger("motion");
             }
         } catch (Throwable ignored) {
@@ -523,7 +544,8 @@ public final class Rec {
         double need = 3.0 + (soundThreshold / 100.0) * 6.0;
         // 刚启动的 5 秒只用来建立基线，不判定，否则开机瞬间必误报
         boolean settling = now - aStartAt < 5000L;
-        if (!settling && ratio >= need && now - aLastSoundFire > 60_000L) {
+        if (cfgBool("rec_sound_on", true)
+                && !settling && ratio >= need && now - aLastSoundFire > 60_000L) {
             aLastSoundFire = now;
             aRebaseAt = now;      // 避免自己的报警声把基线顶上去
             Store.get().log("rec.sound", "异常声响：能量为基线 "
@@ -559,6 +581,7 @@ public final class Rec {
             if (outIdx < 0) {
                 continue;
             }
+            encOut++;
             ByteBuffer out = aEnc.getOutputBuffer(outIdx);
             if (out != null && aInfo.size > 0 && muxerStarted && aTrack >= 0 && curSegStart > 0) {
                 long nowMs = aInfo.presentationTimeUs / 1000L;
@@ -678,6 +701,9 @@ public final class Rec {
         try {
             nv21ToNv12(nv21, nv12, w, h);
             int inIdx = encoder.dequeueInputBuffer(10000);
+            if (inIdx < 0) {
+                encNoBuf++;
+            }
             if (inIdx >= 0) {
                 ByteBuffer buf = encoder.getInputBuffer(inIdx);
                 if (buf != null) {
@@ -685,13 +711,23 @@ public final class Rec {
                     buf.put(nv12);
                     // 时间戳用"相对本段起点"，否则每段 MP4 的起始时间会是 1.7e15 µs 这种离谱值
                     long nowMs = tsMs > 0 ? tsMs : System.currentTimeMillis();
-                    long base = curSegStart > 0 ? curSegStart : nowMs;
-                    long ptsUs = Math.max(0, nowMs - base) * 1000L;
+                    // 【关键 1】PTS 用"整个录制会话"的统一时间轴，不能按段重置：
+                    //   以前按段重置 + segMinPtsUs 取旧时间轴的大值 → 新段所有帧被当成"上一段"丢弃，
+                    //   每段只剩 1~2 帧，播放起来就是静态图。
+                    // 【关键 2】PTS 按"帧序号 × 帧间隔"推进，而不是直接用墙钟：
+                    //   摄像头帧抖动会让时间戳忽大忽小，MediaMuxer 会判非法把帧丢掉。
+                    if (ptsEpoch == 0) {
+                        ptsEpoch = nowMs;
+                    }
+                    long stepUs = 1_000_000L / Math.max(1, fps);
+                    long ptsUs = encFrameIndex * stepUs;
+                    encFrameIndex++;
                     if (ptsUs <= lastVideoPtsUs) {
-                        ptsUs = lastVideoPtsUs + 1000L;
+                        ptsUs = lastVideoPtsUs + stepUs;
                     }
                     lastVideoPtsUs = ptsUs;
                     encoder.queueInputBuffer(inIdx, 0, nv12.length, ptsUs, 0);
+                    encQueued++;
                 }
             }
             drainEncoder(false);
@@ -739,9 +775,16 @@ public final class Rec {
                                 && info.presentationTimeUs >= segMinPtsUs) {
                             out.position(info.offset);
                             out.limit(info.offset + info.size);
+                            if (segPtsBase < 0) {
+                                segPtsBase = info.presentationTimeUs;
+                            }
+                            MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                            bi.set(info.offset, info.size,
+                                    Math.max(0, info.presentationTimeUs - segPtsBase), info.flags);
                             try {
-                                muxer.writeSampleData(trackIndex, out, info);
+                                muxer.writeSampleData(trackIndex, out, bi);
                                 segSamples++;
+                                encWritten++;
                             } catch (Throwable we) {
                                 if (vErrLog++ < 3) {
                                     Log.w(TAG, "VIDEO write fail: track=" + trackIndex
@@ -767,9 +810,11 @@ public final class Rec {
             try {
                 curSeg = newSegFile(ringDir, "ring");
                 curSegStart = System.currentTimeMillis();
-                lastVideoPtsUs = 0;
+                // 注意：lastVideoPtsUs 与 ptsEpoch 都不能在这里重置，
+                // 否则新段的 PTS 会回到 0，与 segMinPtsUs 冲突（见 encodeFrame 注释）。
                 aLastPtsUs = 0;
                 segMinPtsUs = 0;
+                segPtsBase = -1;
                 muxer = new MediaMuxer(curSeg.getAbsolutePath(),
                         MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 trackIndex = muxer.addTrack(outFmt);
@@ -803,9 +848,16 @@ public final class Rec {
             for (Event ev : pending) {
                 long from = ev.at - ev.preSec * 1000L;
                 long to = ev.at + ev.postSec * 1000L;
-                if (nowMs >= from && nowMs <= to && fresh.eventId == null) {
+                if (nowMs >= from && nowMs <= to) {
                     fresh.locked = true;
-                    fresh.eventId = ev.id;
+                    if (fresh.eventId == null) {
+                        fresh.eventId = ev.id;
+                    }
+                    synchronized (ev.segList) {
+                        if (!ev.segList.contains(fresh)) {
+                            ev.segList.add(fresh);
+                        }
+                    }
                 }
             }
         }
@@ -860,6 +912,10 @@ public final class Rec {
     }
 
     private void closeEncoder() {
+        ptsEpoch = 0;          // 编码器换了，时间轴跟着重来
+        lastVideoPtsUs = 0;
+        segMinPtsUs = 0;
+        encFrameIndex = 0;
         try {
             if (encoder != null) {
                 try {
@@ -973,16 +1029,17 @@ public final class Rec {
                 if (s.endMs() >= from && s.startMs <= to) {
                     s.locked = true;
                     s.eventId = ev.id;
+                    synchronized (ev.segList) {
+                        if (!ev.segList.contains(s)) {
+                            ev.segList.add(s);
+                        }
+                    }
                 }
             }
         }
-        int marked = 0;
-        synchronized (segs) {
-            for (Seg s : segs) {
-                if (ev.id.equals(s.eventId)) {
-                    marked++;
-                }
-            }
+        int marked;
+        synchronized (ev.segList) {
+            marked = ev.segList.size();
         }
         Store.get().log("rec.event", "已锁定 " + marked + " 段，"
                 + ev.postSec + " 秒后合并（" + ev.type + "）");
@@ -997,9 +1054,10 @@ public final class Rec {
     /** 事后窗口结束：合并成品，写入事件清单。 */
     private void finishEvent(Event ev) {
         List<Seg> mine = new ArrayList<Seg>();
-        synchronized (segs) {
-            for (Seg s : segs) {
-                if (ev.id.equals(s.eventId)) {
+        // 只认本事件自己记下的分段（不再按 eventId 反查，避免被后来的事件抢走）
+        synchronized (ev.segList) {
+            for (Seg s : ev.segList) {
+                if (s.file != null && s.file.exists()) {
                     mine.add(s);
                 }
             }
@@ -1031,7 +1089,10 @@ public final class Rec {
         // 解锁并让环形继续回收
         synchronized (segs) {
             for (Seg s : mine) {
-                s.eventId = null;
+                s.locked = false;
+                if (ev.id.equals(s.eventId)) {
+                    s.eventId = null;
+                }
             }
         }
         pending.remove(ev);
@@ -1045,6 +1106,39 @@ public final class Rec {
             f.write((ev.toJson().toString() + "\n").getBytes("UTF-8"));
             f.close();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 从事件/录播课索引里删掉一条（删文件后调用，避免列表里留死条目）。 */
+    public void removeFromIndex(String kind, String name) {
+        try {
+            File dir = "lesson".equals(kind) ? lessonDir : eventDir;
+            File idx = new File(dir, "index.jsonl");
+            if (!idx.exists()) {
+                return;
+            }
+            java.util.List<String> keep = new java.util.ArrayList<String>();
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(idx), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.trim().length() == 0) {
+                    continue;
+                }
+                if (line.contains("\"" + name + "\"")) {
+                    continue;
+                }
+                keep.add(line);
+            }
+            br.close();
+            java.io.FileWriter fw = new java.io.FileWriter(idx, false);
+            for (String k : keep) {
+                fw.write(k);
+                fw.write("\n");
+            }
+            fw.close();
+        } catch (Throwable e) {
+            Store.get().log("rec.del", "更新索引失败：" + e.getMessage());
         }
     }
 
@@ -1401,6 +1495,10 @@ public final class Rec {
             o.put("pre_sec", preSec);
             o.put("post_sec", postSec);
             o.put("frames", frameCount);
+            o.put("enc_queued", encQueued);
+            o.put("enc_nobuf", encNoBuf);
+            o.put("enc_out", encOut);
+            o.put("enc_written", encWritten);
             o.put("taps", tapCount);
             try {
                 com.xiaoli.xhzx.classcaller.core.Cameras.Live live =
@@ -1556,6 +1654,10 @@ public final class Rec {
         String file;
         long size;
         int segments;
+        /** 本次事件真正要合并的分段。
+         *  以前靠 Seg.eventId 反查，窗口内再来一次触发就会把标记覆盖掉、
+         *  收尾时只剩几段（实测 30 段变 9 段，成品只有 4 秒）。 */
+        final java.util.List<Seg> segList = new java.util.ArrayList<Seg>();
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();

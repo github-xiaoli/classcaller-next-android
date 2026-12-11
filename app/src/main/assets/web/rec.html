@@ -320,8 +320,8 @@
     play.textContent = '播放';
     play.onclick = async () => {
       const v = $('player');
+      // 播放器就在列表上方，不主动滚动（避免页面跳到最底部）
       v.hidden = false;
-      v.scrollIntoView({behavior:'smooth', block:'center'});
       if (REMOTE) {
         play.disabled = true; play.textContent = '拉取中…';
         try { v.src = await fileUrl(lessons ? 'lesson' : 'event', f.name); }
@@ -353,9 +353,25 @@
         alert('已导出到：\n' + r.path);
       } catch (e) { alert('导出失败：' + e.message); }
     };
+    const del = document.createElement('button');
+    del.textContent = '删除';
+    del.style.background = '#dc2626';
+    del.onclick = async () => {
+      if (!confirm('确定删除 ' + f.name + ' ？删了就找不回来了。')) return;
+      del.disabled = true;
+      try {
+        await rpc('rec.delete', {kind: lessons ? 'lesson' : 'event', name: f.name});
+        loadFiles();
+      } catch (e) {
+        alert('删除失败：' + e.message);
+      } finally {
+        del.disabled = false;
+      }
+    };
     li.appendChild(play);
     li.appendChild(dl);
     li.appendChild(ex);
+    li.appendChild(del);
     return li;
   }
 

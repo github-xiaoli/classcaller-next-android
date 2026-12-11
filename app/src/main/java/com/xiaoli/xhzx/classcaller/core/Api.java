@@ -201,7 +201,8 @@ public final class Api {
                 String[] keys = {"rec_on", "rec_bps", "rec_fps", "rec_seg_sec", "rec_pre_sec",
                         "rec_post_sec", "rec_event_keep_days", "rec_lesson_keep_days",
                         "rec_motion_sensitivity", "rec_sound_on", "rec_motion_on",
-                        "rec_power_alarm", "rec_sound_threshold", "rec_cont_days"};
+                        "rec_power_alarm", "rec_sound_threshold", "rec_cont_days",
+                        "rec_audio"};
                 for (String k : keys) {
                     if (p.has(k)) {
                         patch.put(k, p.opt(k));
@@ -210,7 +211,12 @@ public final class Api {
                 if (patch.containsKey("rec_on")) {
                     Rec.get(ctx).setEnabled(p.optBoolean("rec_on", false));
                 }
-                return one("config", cfg().update(patch));
+                java.util.Map<String, Object> updated = cfg().update(patch);
+                if (patch.containsKey("rec_audio")) {
+                    // 开关"录声音"要立刻生效：关掉就停麦克风与音轨，打开就重新起
+                    Rec.get(ctx).reloadAudio();
+                }
+                return one("config", updated);
             }
             if ("rec.chunk".equals(c)) {
                 // 远端（浏览器通过 P2P）拉录像用：按块返回 base64，前端拼成 Blob 再播放/下载
@@ -251,6 +257,25 @@ public final class Api {
                 o.put("offset", off);
                 o.put("len", want);
                 o.put("data", android.util.Base64.encodeToString(buf, android.util.Base64.NO_WRAP));
+                return o;
+            }
+            if ("rec.delete".equals(c)) {
+                String kind = p.optString("kind", "event");
+                String nm = p.optString("name", "");
+                if (nm.contains("..") || nm.contains("/") || nm.contains("\\")) {
+                    throw new ApiError("文件名不合法", "bad_name", 400);
+                }
+                Rec rr = Rec.get(ctx);
+                java.io.File dirD = "lesson".equals(kind) ? rr.lessonDir() : rr.eventDir();
+                java.io.File f = new java.io.File(dirD, nm);
+                boolean ok = f.exists() && f.delete();
+                if ("event".equals(kind) || "lesson".equals(kind)) {
+                    rr.removeFromIndex(kind, nm);
+                }
+                Store.get().log("rec.del", "删除 " + kind + "/" + nm + (ok ? " 成功" : " 失败(文件不存在)"));
+                JSONObject o = new JSONObject();
+                o.put("ok", ok);
+                o.put("name", nm);
                 return o;
             }
             if ("rec.export".equals(c)) {
