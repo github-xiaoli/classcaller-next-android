@@ -1,8 +1,8 @@
 {
-  "version": "0.2.44",
+  "version": "0.2.45",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.44/ClassCaller-Android-v0.2.44-release.apk",
-  "size": 15979126,
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.45/ClassCaller-Android-v0.2.45-release.apk",
+  "size": 15979268,
   "notes": "录制按新规格重做：三个子页「常规录制 / 事故录制 / 录课」。常规录制：开关 + 清晰度(480P/720P/1080P，保持4:3) + 帧数1~30 + 保存小时数1~2400(滚动覆盖)，改参数实时显示所需存储/设备剩余/录完剩余。事故录制：触发条件 4 项(重置密码/恶意断电含警报/退到后台/画面变化)，事故前后按分钟配置，保存天数1~360默认30。录课：名称必填 + 教师选填 + 清晰度 + 帧数，手动开始/结束，课程录像带教师与起止时间，只能手动删。录像统一在对应页面弹窗播放，下载在弹窗「⋯」里，支持单条与批量删除。",
-  "sha256": "326bb44bde0eed7a0f58b06792e07701799ba0110f0c5229b1e590672ad52cc9"
+  "sha256": "381382f3bfb5826f2d3715c50eeb8f6263b059e26a00e83e45e14fd9c2c796b7"
 }
