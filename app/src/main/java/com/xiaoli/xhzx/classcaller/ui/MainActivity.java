@@ -491,6 +491,13 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         if (pwd == null || pwd.trim().length() == 0) {
+            // 「无密码进入设置」本身也算一次事故（有人动了设备却拦不住）
+            try {
+                if (Cfg.get(this).bool("rec_inc_reset_pwd")) {
+                    com.xiaoli.xhzx.classcaller.core.Rec.get(this).trigger("settings_no_pwd");
+                }
+            } catch (Throwable ignored) {
+            }
             showScreen("settings");
             return;
         }
