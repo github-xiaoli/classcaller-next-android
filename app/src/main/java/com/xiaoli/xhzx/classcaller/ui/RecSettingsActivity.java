@@ -37,6 +37,9 @@ public class RecSettingsActivity extends Activity {
     private int tab = 0;
 
     private TextView estView;
+    /** 当前编辑中的清晰度/小时数（改了立刻重算存储估算）。 */
+    private android.widget.Spinner curProfile;
+    private EditText curHours;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -150,6 +153,20 @@ public class RecSettingsActivity extends Activity {
                 "滚动保留最近 N 小时，满了自动覆盖最旧的。"));
         final EditText hours = number("", c.num("rec_keep_hours"));
         content.addView(hours);
+
+        curProfile = prof;
+        curHours = hours;
+        hours.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable e) { refreshEstimate(); }
+        });
+        prof.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p1, View v, int pos, long id) {
+                refreshEstimate();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p1) { }
+        });
 
         estView = new TextView(this);
         estView.setTextSize(13);
@@ -384,20 +401,10 @@ public class RecSettingsActivity extends Activity {
             return;
         }
         try {
-            String prof = "720p";
-            int hours = 24;
-            android.widget.Spinner sp = null;
-            for (int i = 0; i < content.getChildCount(); i++) {
-                View v = content.getChildAt(i);
-                if (v instanceof android.widget.Spinner && sp == null) {
-                    sp = (android.widget.Spinner) v;
-                }
-            }
-            if (sp != null) {
-                prof = profileValue(sp);
-            }
             Cfg c = Cfg.get(this);
-            hours = Math.max(1, c.num("rec_keep_hours"));
+            String prof = curProfile != null ? profileValue(curProfile) : c.str("rec_profile");
+            int hours = curHours != null ? parseInt(curHours, 24) : c.num("rec_keep_hours");
+            hours = Math.max(1, Math.min(2400, hours));
             long bps = Rec.bitrateFor(prof);
             long perHour = (long) (bps / 8.0) * 3600L;
             long need = perHour * hours;

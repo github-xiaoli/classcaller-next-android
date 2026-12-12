@@ -137,11 +137,7 @@ public final class Rec {
 
     private Rec(Context c) {
         this.ctx = c.getApplicationContext();
-        this.fps = Math.max(1, cfgInt("rec_fps", 10));
-        this.bitrate = Math.max(200000, cfgInt("rec_bps", 1200000));
-        this.segSec = Math.max(2, cfgInt("rec_seg_sec", 5));
-        this.preSec = Math.max(30, cfgInt("rec_pre_sec", DEFAULT_PRE_SEC));
-        this.postSec = Math.max(0, cfgInt("rec_post_sec", DEFAULT_POST_SEC));
+        applyRecParams();     // 清晰度档位 → 分辨率/码率/帧率/事故窗口
         this.thread = new HandlerThread("cc-rec");
         this.thread.start();
         this.handler = new Handler(this.thread.getLooper());
@@ -159,6 +155,15 @@ public final class Rec {
 
     public static synchronized Rec get() {
         return instance;
+    }
+
+    /** 允许 0 的整数读取（比如"事故后 0 分钟"）。 */
+    private int cfgIntZ(String key, int def) {
+        try {
+            return Cfg.get(ctx).num(key);
+        } catch (Throwable e) {
+            return def;
+        }
     }
 
     private int cfgInt(String key, int def) {
@@ -356,7 +361,7 @@ public final class Rec {
         this.bitrate = bitrateFor(prof);
         this.segSec = Math.max(2, Math.min(30, cfgInt("rec_seg_sec", 5)));
         this.preSec = Math.max(10, cfgInt("rec_pre_min", 3) * 60);
-        this.postSec = Math.max(0, cfgInt("rec_post_min", 3) * 60);
+        this.postSec = Math.max(0, cfgIntZ("rec_post_min", 3) * 60);
         this.keepHours = Math.max(1, Math.min(2400, cfgInt("rec_keep_hours", 24)));
     }
 
@@ -1091,7 +1096,7 @@ public final class Rec {
         ev.at = System.currentTimeMillis();
         // 用最新配置，而不是构造时的快照 —— 否则面板上改了"事后秒数"不生效
         ev.preSec = Math.max(10, cfgInt("rec_pre_min", 3) * 60);
-        ev.postSec = Math.max(0, cfgInt("rec_post_min", 3) * 60);
+        ev.postSec = Math.max(0, cfgIntZ("rec_post_min", 3) * 60);
         preSec = ev.preSec;
         postSec = ev.postSec;
         pending.add(ev);
