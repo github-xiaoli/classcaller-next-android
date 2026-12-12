@@ -30,7 +30,7 @@ import com.xiaoli.xhzx.classcaller.http.LocalHttp;
  */
 public class RecSettingsActivity extends Activity {
 
-    private static final String[] TABS = {"录制", "事故录像", "录播课"};
+    private static final String[] TABS = {"常规录制", "事故录制", "录课"};
 
     private LinearLayout tabBar;
     private LinearLayout content;
@@ -120,13 +120,13 @@ public class RecSettingsActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------ 录制
+    // ------------------------------------------------------------ ① 常规录制
     private void buildRecordTab() {
         final Cfg c = Cfg.get(this);
         final Rec rec = Rec.get(this);
 
-        content.addView(sectionTitle("录制开关"));
-        final CheckBox on = check("开启录制（常开环形缓冲，只保留最近 3 分钟）", c.bool("rec_on"));
+        content.addView(sectionTitle("常规录制开关"));
+        final CheckBox on = check("开启常规录制（滚动保留，可随时回放）", c.bool("rec_on"));
         on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton v, boolean checked) {
@@ -136,111 +136,107 @@ public class RecSettingsActivity extends Activity {
         });
         content.addView(on);
 
-        content.addView(sectionTitle("视频码率（越高越清晰，越占空间）"));
-        final TextView bpsLabel = new TextView(this);
-        bpsLabel.setTextSize(14);
-        content.addView(bpsLabel);
-        final SeekBar bps = new SeekBar(this);
-        bps.setMax(34);   // 600k ~ 4000k，步进 100k
-        bps.setProgress(Math.max(0, Math.min(34, (c.num("rec_bps") / 100000) - 6)));
-        final Runnable showBps = new Runnable() {
-            @Override
-            public void run() {
-                int kbps = (bps.getProgress() + 6) * 100;
-                bpsLabel.setText("当前：" + kbps + " kbps ≈ " + (kbps * 3600 / 8 / 1024) + " MB/小时");
-            }
-        };
-        showBps.run();
-        bps.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { showBps.run(); }
-            @Override public void onStartTrackingTouch(SeekBar s) { }
-            @Override public void onStopTrackingTouch(SeekBar s) {
-                put("rec_bps", (s.getProgress() + 6) * 100000);
-                refreshEstimate();
-            }
-        });
-        content.addView(bps);
+        content.addView(sectionTitle("录制参数"));
+        content.addView(fieldLabel("录制清晰度",
+                "保持 4:3，不裁画面；480P 省空间，1080P 最清楚。"));
+        final android.widget.Spinner prof = profileSpinner(c.str("rec_profile"));
+        content.addView(prof);
 
-        content.addView(sectionTitle("帧率 / 分段 / 连续录像"));
-
-        content.addView(fieldLabel("录制帧率（1~30，默认 10）",
-                "每秒录几帧。低帧率更省空间，10 帧足够看画面。"));
+        content.addView(fieldLabel("帧数（1~30）", "每秒录几帧，10 帧足够看画面。"));
         final EditText fps = number("", c.num("rec_fps"));
         content.addView(fps);
 
-        content.addView(fieldLabel("分段秒数（2~30，默认 5）",
-                "每隔多少秒切一个文件。越短越抗断电，但文件数量更多。"));
-        final EditText seg = number("", c.num("rec_seg_sec"));
-        content.addView(seg);
-
-        content.addView(fieldLabel("连续录像保留天数（0 = 关闭）",
-                "0 表示只保留最近 3 分钟环形缓冲；填 1~30 会按天保留可回放的分段。"));
-        final EditText cont = number("", c.num("rec_cont_days"));
-        content.addView(cont);
+        content.addView(fieldLabel("保存小时数（1~2400）",
+                "滚动保留最近 N 小时，满了自动覆盖最旧的。"));
+        final EditText hours = number("", c.num("rec_keep_hours"));
+        content.addView(hours);
 
         estView = new TextView(this);
         estView.setTextSize(13);
-        estView.setTextColor(Color.parseColor("#6B7280"));
+        estView.setTextColor(Color.parseColor("#374151"));
         estView.setPadding(0, dp(12), 0, dp(12));
         content.addView(estView);
+        refreshEstimate();
 
-        content.addView(primary("保存录制设置", new View.OnClickListener() {
+        content.addView(primary("保存并应用", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                put("rec_fps", parseInt(fps, 10));
-                put("rec_seg_sec", parseInt(seg, 5));
-                put("rec_cont_days", parseInt(cont, 0));
+                int f = parseInt(fps, 10);
+                int h = parseInt(hours, 24);
+                if (f < 1 || f > 30) {
+                    Ui.toast(RecSettingsActivity.this, "帧数请填 1~30");
+                    return;
+                }
+                if (h < 1 || h > 2400) {
+                    Ui.toast(RecSettingsActivity.this, "保存小时数请填 1~2400");
+                    return;
+                }
+                put("rec_profile", profileValue(prof));
+                put("rec_fps", f);
+                put("rec_keep_hours", h);
+                rec.reloadParams();
                 refreshEstimate();
-                Ui.toast(RecSettingsActivity.this, "已保存");
+                Ui.toast(RecSettingsActivity.this, "已保存并应用");
             }
         }));
-        content.addView(ghost("打开录制与回放网页", new View.OnClickListener() {
+        content.addView(ghost("打开录制与回放网页（看录像/下载）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openWeb("rec");
             }
         }));
-        refreshEstimate();
     }
 
-    // ------------------------------------------------------------ 事故录像
+    // ------------------------------------------------------------ ② 事故录制
     private void buildIncidentTab() {
         final Cfg c = Cfg.get(this);
-        content.addView(sectionTitle("触发条件（全部不用 AI）"));
-        final CheckBox sound = check("异常声响（能量突变）", c.bool("rec_sound_on"));
-        final CheckBox motion = check("画面突变（帧差面积）", c.bool("rec_motion_on"));
-        final CheckBox power = check("断电警报（拔掉充电线时语音提醒插回）", c.bool("rec_power_alarm"));
-        final CheckBox audio = check("把声音录进录像（关闭则只有画面）", c.bool("rec_audio"));
-        content.addView(sound);
-        content.addView(motion);
+
+        content.addView(sectionTitle("哪些情况算事故（自动录下来）"));
+        final CheckBox reset = check("无密码进入设置（重置密码）", c.bool("rec_inc_reset_pwd"));
+        final CheckBox power = check("恶意断电（断电时同时发警报）", c.bool("rec_inc_power"));
+        final CheckBox bg = check("退到后台", c.bool("rec_inc_background"));
+        final CheckBox motion = check("画面变化", c.bool("rec_inc_motion"));
+        content.addView(reset);
         content.addView(power);
-        content.addView(audio);
+        content.addView(bg);
+        content.addView(motion);
 
-        content.addView(sectionTitle("灵敏度（0 保守 · 1 中等 · 2 灵敏）"));
-        final SeekBar sens = new SeekBar(this);
-        sens.setMax(2);
-        sens.setProgress(Math.max(0, Math.min(2, c.num("rec_motion_sensitivity"))));
-        content.addView(sens);
+        content.addView(sectionTitle("录制窗口与保留"));
+        content.addView(fieldLabel("事故前（分钟）",
+                "靠自动缓存实现，即使常规录制关着也能录到这段。"));
+        final EditText pre = number("", c.num("rec_pre_min"));
+        content.addView(pre);
 
-        content.addView(fieldLabel("事故片段保留天数（默认 30）",
-                "每次事故生成的前后各 3 分钟片段，超过天数会自动删除。"));
+        content.addView(fieldLabel("事故后（分钟）", "事故发生后继续录多久。"));
+        final EditText post = number("", c.num("rec_post_min"));
+        content.addView(post);
+
+        content.addView(fieldLabel("保存天数（1~360，默认 30）",
+                "超过天数的事故录像会自动删除。"));
         final EditText keep = number("", c.num("rec_event_keep_days"));
         content.addView(keep);
 
-        content.addView(primary("保存事故录像设置", new View.OnClickListener() {
+        content.addView(primary("保存事故录制设置", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                put("rec_sound_on", sound.isChecked());
-                put("rec_motion_on", motion.isChecked());
-                put("rec_power_alarm", power.isChecked());
-                put("rec_audio", audio.isChecked());
-                put("rec_motion_sensitivity", sens.getProgress());
-                put("rec_event_keep_days", parseInt(keep, 30));
+                put("rec_inc_reset_pwd", reset.isChecked());
+                put("rec_inc_power", power.isChecked());
+                put("rec_inc_background", bg.isChecked());
+                put("rec_inc_motion", motion.isChecked());
+                put("rec_pre_min", Math.max(1, parseInt(pre, 3)));
+                put("rec_post_min", Math.max(0, parseInt(post, 3)));
+                put("rec_event_keep_days", Math.max(1, parseInt(keep, 30)));
                 Ui.toast(RecSettingsActivity.this, "已保存");
             }
         }));
+        content.addView(ghost("立即手动存一段（按事故前/后设置）", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Rec.get(RecSettingsActivity.this).trigger("manual");
+                Ui.toast(RecSettingsActivity.this, "已触发，稍后可在网页里看");
+            }
+        }));
 
-        // 解除限制密码
         content.addView(sectionTitle("管理密码（进入设置 / 解除限制共用）"));
         final TextView hint = new TextView(this);
         hint.setTextSize(12);
@@ -262,12 +258,14 @@ public class RecSettingsActivity extends Activity {
                         ? "已取消密码（解除限制时会静默录像）" : "密码已设置");
             }
         }));
-        content.addView(danger("重置密码（不验旧密码，但会静默录一段）", new View.OnClickListener() {
+        content.addView(danger("重置密码（不验旧密码，但会按事故录一段）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 Cfg.setAdminPwd(RecSettingsActivity.this, "");
                 try {
-                    Rec.get(RecSettingsActivity.this).trigger("unlock");
+                    if (Cfg.get(RecSettingsActivity.this).bool("rec_inc_reset_pwd")) {
+                        Rec.get(RecSettingsActivity.this).trigger("reset_pwd");
+                    }
                 } catch (Throwable ignored) {
                 }
                 updatePwdHint(hint);
@@ -276,18 +274,32 @@ public class RecSettingsActivity extends Activity {
         }));
     }
 
-    // ------------------------------------------------------------ 录播课
+    // ------------------------------------------------------------ ③ 录课
     private void buildLessonTab() {
         final Cfg c = Cfg.get(this);
         final Rec rec = Rec.get(this);
-        content.addView(sectionTitle("录播课录制（相机画面 + 麦克风声音）"));
+
+        content.addView(sectionTitle("新建课程"));
         final EditText name = new EditText(this);
-        name.setHint("课程名称（可留空，自动用时间命名）");
+        name.setHint("课程名称（必填）");
         content.addView(name);
+
+        final EditText teacher = new EditText(this);
+        teacher.setHint("授课教师（选填）");
+        content.addView(teacher);
+
+        content.addView(fieldLabel("录制清晰度", "录课可以用和常规录制不同的清晰度。"));
+        final android.widget.Spinner prof = profileSpinner(c.str("rec_lesson_profile"));
+        content.addView(prof);
+
+        content.addView(fieldLabel("帧数（1~30）", ""));
+        final EditText fps = number("", c.num("rec_lesson_fps"));
+        content.addView(fps);
 
         final TextView state = new TextView(this);
         state.setTextSize(14);
         state.setPadding(0, dp(8), 0, dp(8));
+        state.setText(rec.lessonRunning() ? "● 正在录课中…" : "当前未录课");
         content.addView(state);
 
         final Button btn = primary(rec.lessonRunning() ? "结束录课" : "开始录课", null);
@@ -295,37 +307,62 @@ public class RecSettingsActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (!rec.lessonRunning()) {
-                    boolean ok = rec.lessonStart(name.getText() == null
-                            ? "" : name.getText().toString().trim());
-                    Ui.toast(RecSettingsActivity.this, ok ? "开始录课" : "无法开始（可能空间不足或已在录）");
+                    String nm = name.getText() == null ? "" : name.getText().toString().trim();
+                    if (nm.length() == 0) {
+                        Ui.toast(RecSettingsActivity.this, "课程名称必填");
+                        return;
+                    }
+                    boolean ok = rec.lessonStart(nm,
+                            teacher.getText() == null ? "" : teacher.getText().toString().trim(),
+                            profileValue(prof), parseInt(fps, 10));
+                    Ui.toast(RecSettingsActivity.this, ok ? "已开始录课" : "无法开始（空间不足或已在录）");
                 } else {
                     String f = rec.lessonStop();
-                    Ui.toast(RecSettingsActivity.this, f.length() == 0 ? "录课结束（文件未生成）"
-                            : ("已归档：" + f));
+                    Ui.toast(RecSettingsActivity.this,
+                            f.length() == 0 ? "录课结束（文件未生成）" : ("已归档：" + f));
                 }
                 render();
             }
         });
         content.addView(btn);
-        state.setText(rec.lessonRunning() ? "正在录课中…" : "当前未录课");
 
-        content.addView(fieldLabel("录播课保留天数（0 = 不自动删除）",
-                "录课的归档文件默认一直保留；填天数后超过期限自动清理。"));
-        final EditText lkeep = number("", c.num("rec_lesson_keep_days"));
-        content.addView(lkeep);
-        content.addView(primary("保存保留策略", new View.OnClickListener() {
+        content.addView(primary("保存默认参数", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                put("rec_lesson_keep_days", parseInt(lkeep, 0));
+                put("rec_lesson_profile", profileValue(prof));
+                put("rec_lesson_fps", Math.max(1, parseInt(fps, 10)));
                 Ui.toast(RecSettingsActivity.this, "已保存");
             }
         }));
-        content.addView(ghost("打开录制与回放网页（看列表/下载）", new View.OnClickListener() {
+        content.addView(ghost("打开录制与回放网页（看课程录像/下载）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openWeb("rec");
             }
         }));
+    }
+
+    /** 清晰度下拉：480P / 720P / 1080P。 */
+    private android.widget.Spinner profileSpinner(String cur) {
+        android.widget.Spinner s = new android.widget.Spinner(this);
+        String[] labels = {"480P（省空间）", "720P（推荐）", "1080P（最清晰）"};
+        String[] values = {"480p", "720p", "1080p"};
+        s.setAdapter(new android.widget.ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+        int idx = 1;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(cur)) {
+                idx = i;
+            }
+        }
+        s.setSelection(idx);
+        return s;
+    }
+
+    private String profileValue(android.widget.Spinner s) {
+        String[] values = {"480p", "720p", "1080p"};
+        int i = s.getSelectedItemPosition();
+        return values[Math.max(0, Math.min(values.length - 1, i))];
     }
 
     // ------------------------------------------------------------ 工具
@@ -337,19 +374,45 @@ public class RecSettingsActivity extends Activity {
                 : "当前：无密码（进入设置不校验；解除限制时会静默录一段事故录像）");
     }
 
+    /**
+     * 存储估算：按当前清晰度与保存小时数，算"需要多少 / 设备剩多少 / 录完还剩多少"。
+     *
+     * <p>用列表上正在编辑的值（而不是已保存的配置），老师改数字立刻能看到结果。
+     */
     private void refreshEstimate() {
         if (estView == null) {
             return;
         }
         try {
+            String prof = "720p";
+            int hours = 24;
+            android.widget.Spinner sp = null;
+            for (int i = 0; i < content.getChildCount(); i++) {
+                View v = content.getChildAt(i);
+                if (v instanceof android.widget.Spinner && sp == null) {
+                    sp = (android.widget.Spinner) v;
+                }
+            }
+            if (sp != null) {
+                prof = profileValue(sp);
+            }
+            Cfg c = Cfg.get(this);
+            hours = Math.max(1, c.num("rec_keep_hours"));
+            long bps = Rec.bitrateFor(prof);
+            long perHour = (long) (bps / 8.0) * 3600L;
+            long need = perHour * hours;
             Rec rec = Rec.get(this);
-            org.json.JSONObject e = rec.estimate();
             long free = rec.freeBytes();
-            estView.setText("存储估算：每小时 " + mb(e.optLong("bytes_per_hour"))
-                    + "，24 小时 " + mb(e.optLong("bytes_per_day"))
-                    + "\n剩余空间 " + mb(free)
-                    + "，按当前设置可录约 " + e.optDouble("days_24h", 0) + " 天"
-                    + (e.optBoolean("enough_2days") ? "" : "（不足 2 天，建议降码率）"));
+            long after = free - need;
+            StringBuilder sb = new StringBuilder();
+            sb.append("所需存储：").append(mb(need))
+                    .append("（每小时 ").append(mb(perHour)).append("）");
+            sb.append("\n设备剩余：").append(mb(free));
+            sb.append("\n录完之后剩余：").append(mb(after));
+            if (after < 0) {
+                sb.append("\n⚠ 空间不够：请降低清晰度或减少保存小时数");
+            }
+            estView.setText(sb.toString());
         } catch (Throwable ignored) {
         }
     }

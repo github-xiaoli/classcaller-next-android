@@ -67,7 +67,7 @@ public final class AppVisibility implements Application.ActivityLifecycleCallbac
                     if (resumed.get() > 0) {
                         return;                     // 又回来了，不算后台
                     }
-                    if (!Cfg.get().bool("rec_bg_event")) {
+                    if (!Cfg.get().bool("rec_inc_background")) {
                         return;
                     }
                     long now = System.currentTimeMillis();

@@ -32,6 +32,17 @@
 .search-wrap input { padding-left: 32px; }
 #cc-view { min-height: 60vh; }
 #cc-loading { padding: 40px; text-align: center; color: #8b96ad; }
+
+/* 三个子页的切换条 */
+.rec-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.rec-tab { padding: 9px 18px; border-radius: 10px; border: 1px solid #dfe3e9; background: #fff;
+  cursor: pointer; font: inherit; font-size: 14px; color: #35404f; }
+.rec-tab.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 600; }
+.rec-est { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 6px 0 12px;
+  padding: 10px 12px; background: #f4f7fb; border-radius: 10px; font-size: 13px; color: #35404f; }
+.rec-est b { color: #1f2430; }
+.rec-warn { color: #b91c1c; font-size: 13px; }
+.rec-warn.hidden { display: none; }
 </style>
 <link rel="stylesheet" href="/static/local.css">
 

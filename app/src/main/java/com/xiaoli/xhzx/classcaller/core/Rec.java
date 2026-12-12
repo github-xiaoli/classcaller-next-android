@@ -88,9 +88,11 @@ public final class Rec {
 
     private int width = 0;
     private int height = 0;
-    private final int fps;
-    private final int bitrate;
-    private final int segSec;
+    private int fps;
+    private int bitrate;
+    private int segSec;
+    private String profile = "720p";
+    private int keepHours = 24;
     private int preSec = DEFAULT_PRE_SEC;
     private int postSec = DEFAULT_POST_SEC;
 
@@ -229,6 +231,25 @@ public final class Rec {
     }
 
     /** 开关录制（写到配置里，供设置页调用）。 */
+    /** 是否开了任意一种事故触发（开了就需要维持缓存）。 */
+    public boolean anyIncidentOn() {
+        return cfgBool("rec_inc_reset_pwd", true)
+                || cfgBool("rec_inc_power", true)
+                || cfgBool("rec_inc_background", true)
+                || cfgBool("rec_inc_motion", true);
+    }
+
+    /** 常规录制是否在"滚动保存"。 */
+    public boolean savingContinuous() {
+        return cfgBool("rec_on", false);
+    }
+
+    /** 按当前配置重新决定"要不要采集"，网页/面板改完开关后调用。 */
+    public void applySwitches() {
+        boolean want = cfgBool("rec_on", false) || anyIncidentOn();
+        setEnabled(want);
+    }
+
     public void setEnabled(final boolean on) {
         if (on) {
             // 空间不足就别开：至少留 2GB 给系统和缓冲
@@ -273,6 +294,19 @@ public final class Rec {
     }
 
     /** 启动各类传感器（声响检测）。 */
+    /** 清晰度/帧数改了立即生效（重开预览会话，编码器会按新尺寸重建）。 */
+    public void reloadParams() {
+        try {
+            applyRecParams();
+            Cfg c = Cfg.get(ctx);
+            Cameras.live().ensure(c.num("camera_index"), profile, fps);
+            Store.get().log("rec", "录制参数已更新：" + profile + " / " + fps + "fps / "
+                    + (bitrate / 1000000.0) + "Mbps");
+        } catch (Throwable e) {
+            Store.get().log("rec", "更新录制参数失败：" + e.getMessage());
+        }
+    }
+
     /** 按当前配置开启/关闭声音录制（网页或面板改「录声音」后立即生效）。 */
     public void reloadAudio() {
         if (cfgBool("rec_audio", true)) {
@@ -309,6 +343,54 @@ public final class Rec {
         }
     }
 
+    /**
+     * 按当前配置刷新录制参数：清晰度档位 → 预览尺寸 + 码率，帧率，事故前后窗口。
+     *
+     * <p>清晰度保持 4:3（480p=640×480、720p=960×720、1080p=1440×1080），
+     * 避免为了 16:9 把画面裁掉一条。
+     */
+    private void applyRecParams() {
+        String prof = cfgStr("rec_profile", "720p");
+        this.profile = prof;
+        this.fps = Math.max(1, Math.min(30, cfgInt("rec_fps", 10)));
+        this.bitrate = bitrateFor(prof);
+        this.segSec = Math.max(2, Math.min(30, cfgInt("rec_seg_sec", 5)));
+        this.preSec = Math.max(10, cfgInt("rec_pre_min", 3) * 60);
+        this.postSec = Math.max(0, cfgInt("rec_post_min", 3) * 60);
+        this.keepHours = Math.max(1, Math.min(2400, cfgInt("rec_keep_hours", 24)));
+    }
+
+    /** 档位 → 目标码率（bps）。数值按教室里"看得清板书"的经验值取。 */
+    public static int bitrateFor(String profile) {
+        if ("480p".equals(profile)) {
+            return 1_200_000;
+        }
+        if ("1080p".equals(profile)) {
+            return 5_000_000;
+        }
+        return 2_500_000;   // 720p
+    }
+
+    /** 档位 → 预览长边（供摄像头选尺寸）。 */
+    public static int longSideFor(String profile) {
+        if ("480p".equals(profile)) {
+            return 640;
+        }
+        if ("1080p".equals(profile)) {
+            return 1440;
+        }
+        return 960;
+    }
+
+    private String cfgStr(String k, String def) {
+        try {
+            String v = Cfg.get(ctx).str(k);
+            return v == null || v.trim().length() == 0 ? def : v.trim();
+        } catch (Throwable e) {
+            return def;
+        }
+    }
+
     // ------------------------------------------------------------------ 帧入口
 
     /**
@@ -332,7 +414,7 @@ public final class Rec {
         System.arraycopy(nv21, 0, copy, 0, Math.min(nv21.length, copy.length));
         // 帧差检测（便宜，直接在 NV21 上抽样算）；开关关掉就完全不算
         try {
-            if (cfgBool("rec_motion_on", true) && Motion.feed(copy, w, h, tsMs)) {
+            if (cfgBool("rec_inc_motion", true) && Motion.feed(copy, w, h, tsMs)) {
                 trigger("motion");
             }
         } catch (Throwable ignored) {
@@ -942,16 +1024,19 @@ public final class Rec {
 
     private void pruneRing() {
         long keepFrom;
-        int contDays = cfgInt("rec_cont_days", 0);
-        if (contDays > 0) {
-            // 连续录像模式：按天数保留，但保留空间下限（剩余不足 2GB 时收紧到 1 天）
-            long days = contDays;
-            if (freeBytes() < 2L * 1024 * 1024 * 1024) {
-                days = Math.min(days, 1);
+        long nowTs = System.currentTimeMillis();
+        if (savingContinuous()) {
+            // 常规录制开着：滚动保留最近 keepHours 小时（空间不够时按实际剩余收紧）
+            long need = (long) (bitrate / 8.0) * keepHours * 3600L;
+            long free = freeBytes();
+            long hours = keepHours;
+            if (free + dirSize(ringDir) < need) {
+                hours = Math.max(1, (long) ((free + dirSize(ringDir)) / ((bitrate / 8.0) * 3600L)));
             }
-            keepFrom = System.currentTimeMillis() - days * 24L * 3600_000L;
+            keepFrom = nowTs - hours * 3600_000L;
         } else {
-            keepFrom = System.currentTimeMillis() - preSec * 1000L;
+            // 只做事故前缓冲：至少留 preSec（事故前 m 分钟）
+            keepFrom = nowTs - Math.max(preSec, 180) * 1000L;
         }
         List<Seg> drop = new ArrayList<Seg>();
         synchronized (segs) {
@@ -1005,8 +1090,8 @@ public final class Rec {
         ev.type = type == null ? "unknown" : type;
         ev.at = System.currentTimeMillis();
         // 用最新配置，而不是构造时的快照 —— 否则面板上改了"事后秒数"不生效
-        ev.preSec = cfgInt("rec_pre_sec", preSec);
-        ev.postSec = cfgInt("rec_post_sec", postSec);
+        ev.preSec = Math.max(10, cfgInt("rec_pre_min", 3) * 60);
+        ev.postSec = Math.max(0, cfgInt("rec_post_min", 3) * 60);
         preSec = ev.preSec;
         postSec = ev.postSec;
         pending.add(ev);
@@ -1110,6 +1195,18 @@ public final class Rec {
     }
 
     /** 从事件/录播课索引里删掉一条（删文件后调用，避免列表里留死条目）。 */
+    /** 从内存分段表里摘掉一个已删除的分段。 */
+    public void forgetSegment(String name) {
+        synchronized (segs) {
+            for (int i = segs.size() - 1; i >= 0; i--) {
+                Seg s = segs.get(i);
+                if (s.file != null && s.file.getName().equals(name)) {
+                    segs.remove(i);
+                }
+            }
+        }
+    }
+
     /** 清空录制文件（kind: all / event / lesson / ring）。返回删除的文件数。 */
     public int clearFiles(String kind) {
         int n = 0;
@@ -1192,6 +1289,19 @@ public final class Rec {
     private volatile String lessonName = "";
 
     /** 开始录播课（复用同一条编码管线，只是不参与环形删除）。 */
+    /** 录课元信息（结束时写入 lessonDir/index.jsonl）。 */
+    private String lessonTeacher = "";
+    private String lessonProfile = "";
+    private int lessonFps = 10;
+
+    public boolean lessonStart(String name, String teacher, String profile, int fps) {
+        lessonTeacher = teacher == null ? "" : teacher.trim();
+        lessonProfile = (profile == null || profile.trim().length() == 0)
+                ? cfgStr("rec_lesson_profile", "720p") : profile.trim();
+        lessonFps = Math.max(1, Math.min(30, fps <= 0 ? cfgInt("rec_lesson_fps", 10) : fps));
+        return lessonStart(name);
+    }
+
     public boolean lessonStart(String name) {
         if (lessonStartAt > 0) {
             return false;
@@ -1207,8 +1317,19 @@ public final class Rec {
         }
         lessonName = (name == null || name.trim().length() == 0)
                 ? "录播课" : name.trim();
+        // 录课用自己的清晰度/帧数
+        try {
+            this.profile = lessonProfile;
+            this.fps = lessonFps;
+            this.bitrate = bitrateFor(lessonProfile);
+            Cfg c = Cfg.get(ctx);
+            Cameras.live().ensure(c.num("camera_index"), lessonProfile, lessonFps);
+        } catch (Throwable e) {
+            Store.get().log("rec.lesson", "切换录课清晰度失败：" + e.getMessage());
+        }
         lessonStartAt = System.currentTimeMillis();
-        Store.get().log("rec.lesson", "开始录课：" + lessonName);
+        Store.get().log("rec.lesson", "开始录课：" + lessonName
+                + "（" + lessonProfile + " / " + lessonFps + "fps）");
         return true;
     }
 
@@ -1243,8 +1364,33 @@ public final class Rec {
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(from)) + ".mp4");
         try {
             Mux.merge(mine, out);
+            // 元信息落到 lessonDir/index.jsonl，列表里能显示教师/起止时间
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", out.getName());
+                o.put("title", lessonName);
+                o.put("teacher", lessonTeacher);
+                o.put("start", from);
+                o.put("end", to);
+                o.put("profile", lessonProfile);
+                o.put("fps", lessonFps);
+                o.put("size", out.length());
+                File idx = new File(lessonDir, "index.jsonl");
+                java.io.FileWriter fw = new java.io.FileWriter(idx, true);
+                fw.write(o.toString());
+                fw.write("\n");
+                fw.close();
+            } catch (Throwable ignored) {
+            }
             Store.get().log("rec.lesson", "录课已归档：" + out.getName()
                     + "（" + (out.length() / 1024 / 1024) + "MB）");
+            // 恢复常规录制的清晰度/帧率
+            try {
+                applyRecParams();
+                Cfg c = Cfg.get(ctx);
+                Cameras.live().ensure(c.num("camera_index"), profile, fps);
+            } catch (Throwable ignored) {
+            }
             return out.getName();
         } catch (Throwable e) {
             Store.get().log("rec.lesson", "录课合并失败：" + e.getMessage());
@@ -1529,7 +1675,8 @@ public final class Rec {
     public JSONObject status() {
         JSONObject o = new JSONObject();
         try {
-            o.put("on", enabled);
+            o.put("on", savingContinuous());      // 常规录制开关（是否滚动保存）
+            o.put("capturing", enabled);          // 是否在采集（事故缓存也算）
             o.put("running", running);
             o.put("width", width);
             o.put("height", height);

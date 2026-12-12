@@ -153,6 +153,17 @@ public final class Api {
                 o.put("rec_motion_on", cc.bool("rec_motion_on"));
                 o.put("rec_power_alarm", cc.bool("rec_power_alarm"));
                 o.put("rec_audio", cc.bool("rec_audio"));
+                o.put("profile", cc.str("rec_profile"));
+                o.put("keep_hours", cc.num("rec_keep_hours"));
+                o.put("pre_min", cc.num("rec_pre_min"));
+                o.put("post_min", cc.num("rec_post_min"));
+                o.put("inc_reset_pwd", cc.bool("rec_inc_reset_pwd"));
+                o.put("inc_power", cc.bool("rec_inc_power"));
+                o.put("inc_background", cc.bool("rec_inc_background"));
+                o.put("inc_motion", cc.bool("rec_inc_motion"));
+                o.put("lesson_profile", cc.str("rec_lesson_profile"));
+                o.put("lesson_fps", cc.num("rec_lesson_fps"));
+                o.put("lesson_running", Rec.get(ctx).lessonRunning());
                 o.put("rec_motion_sensitivity", cc.num("rec_motion_sensitivity"));
                 o.put("rec_event_keep_days", cc.num("rec_event_keep_days"));
                 o.put("rec_cont_days", cc.num("rec_cont_days"));
@@ -188,7 +199,11 @@ public final class Api {
             }
             if ("rec.lesson.start".equals(c)) {
                 JSONObject o = new JSONObject();
-                o.put("ok", Rec.get(ctx).lessonStart(p.optString("name", "")));
+                o.put("ok", Rec.get(ctx).lessonStart(
+                        p.optString("name", ""),
+                        p.optString("teacher", ""),
+                        p.optString("profile", ""),
+                        p.optInt("fps", 0)));
                 return o;
             }
             if ("rec.lesson.stop".equals(c)) {
@@ -198,25 +213,52 @@ public final class Api {
             }
             if ("rec.set".equals(c)) {
                 java.util.Map<String, Object> patch = new java.util.HashMap<String, Object>();
-                String[] keys = {"rec_on", "rec_bps", "rec_fps", "rec_seg_sec", "rec_pre_sec",
-                        "rec_post_sec", "rec_event_keep_days", "rec_lesson_keep_days",
-                        "rec_motion_sensitivity", "rec_sound_on", "rec_motion_on",
-                        "rec_power_alarm", "rec_sound_threshold", "rec_cont_days",
-                        "rec_audio"};
+                String[] keys = {"rec_on", "rec_profile", "rec_fps", "rec_seg_sec",
+                        "rec_keep_hours", "rec_pre_min", "rec_post_min",
+                        "rec_event_keep_days", "rec_lesson_keep_days",
+                        "rec_inc_reset_pwd", "rec_inc_power", "rec_inc_background",
+                        "rec_inc_motion", "rec_motion_sensitivity",
+                        "rec_lesson_profile", "rec_lesson_fps", "rec_audio"};
                 for (String k : keys) {
                     if (p.has(k)) {
                         patch.put(k, p.opt(k));
                     }
                 }
-                if (patch.containsKey("rec_on")) {
-                    Rec.get(ctx).setEnabled(p.optBoolean("rec_on", false));
+                if (patch.containsKey("rec_on")
+                        || patch.containsKey("rec_inc_reset_pwd")
+                        || patch.containsKey("rec_inc_power")
+                        || patch.containsKey("rec_inc_background")
+                        || patch.containsKey("rec_inc_motion")) {
+                    // 常规开关和事故开关都会影响"要不要采集"，交回 Rec 统一判断
+                    Rec.get(ctx).applySwitches();
                 }
                 java.util.Map<String, Object> updated = cfg().update(patch);
                 if (patch.containsKey("rec_audio")) {
                     // 开关"录声音"要立刻生效：关掉就停麦克风与音轨，打开就重新起
                     Rec.get(ctx).reloadAudio();
                 }
+                if (patch.containsKey("rec_profile") || patch.containsKey("rec_fps")) {
+                    Rec.get(ctx).reloadParams();   // 换清晰度/帧数立即生效
+                }
                 return one("config", updated);
+            }
+            if ("rec.estimate".equals(c)) {
+                String prof = p.optString("profile", cfg().str("rec_profile"));
+                int hours = p.optInt("hours", (int) cfg().num("rec_keep_hours"));
+                hours = Math.max(1, Math.min(2400, hours));
+                long bps = Rec.bitrateFor(prof);
+                long need = (long) (bps / 8.0) * hours * 3600L;
+                long free = Rec.get(ctx).freeBytes();
+                JSONObject o = new JSONObject();
+                o.put("profile", prof);
+                o.put("hours", hours);
+                o.put("bps", bps);
+                o.put("bytes_per_hour", (long) (bps / 8.0) * 3600L);
+                o.put("need_bytes", need);
+                o.put("free_bytes", free);
+                o.put("free_after", free - need);
+                o.put("enough", free >= need);
+                return o;
             }
             if ("rec.chunk".equals(c)) {
                 // 远端（浏览器通过 P2P）拉录像用：按块返回 base64，前端拼成 Blob 再播放/下载
@@ -266,11 +308,14 @@ public final class Api {
                     throw new ApiError("文件名不合法", "bad_name", 400);
                 }
                 Rec rr = Rec.get(ctx);
-                java.io.File dirD = "lesson".equals(kind) ? rr.lessonDir() : rr.eventDir();
+                java.io.File dirD = "lesson".equals(kind) ? rr.lessonDir()
+                        : ("ring".equals(kind) ? rr.ringDir() : rr.eventDir());
                 java.io.File f = new java.io.File(dirD, nm);
                 boolean ok = f.exists() && f.delete();
                 if ("event".equals(kind) || "lesson".equals(kind)) {
                     rr.removeFromIndex(kind, nm);
+                } else if ("ring".equals(kind)) {
+                    rr.forgetSegment(nm);   // 从内存分段表里也去掉，避免列表还挂着
                 }
                 Store.get().log("rec.del", "删除 " + kind + "/" + nm + (ok ? " 成功" : " 失败(文件不存在)"));
                 JSONObject o = new JSONObject();
@@ -303,7 +348,9 @@ public final class Api {
             }
             if ("rec.unlock.pwd.reset".equals(c)) {
                 // 重置不验旧密码，但会静默录一段事故录像
-                Rec.get(ctx).trigger("unlock");
+                if (cfg().bool("rec_inc_reset_pwd")) {
+                    Rec.get(ctx).trigger("reset_pwd");
+                }
                 Cfg.setAdminPwd(ctx, "");
                 return one("ok", true);
             }

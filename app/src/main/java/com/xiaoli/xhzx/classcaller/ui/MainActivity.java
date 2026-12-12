@@ -523,8 +523,10 @@ public class MainActivity extends Activity {
                         }
                         // 重置密码按事故处理：静默录一段
                         try {
-                            com.xiaoli.xhzx.classcaller.core.Rec.get(MainActivity.this)
-                                    .trigger("settings_reset");
+                            if (Cfg.get(MainActivity.this).bool("rec_inc_reset_pwd")) {
+                                com.xiaoli.xhzx.classcaller.core.Rec.get(MainActivity.this)
+                                        .trigger("reset_pwd");
+                            }
                         } catch (Throwable ignored) {
                         }
                         Ui.toast(MainActivity.this, "密码已重置");

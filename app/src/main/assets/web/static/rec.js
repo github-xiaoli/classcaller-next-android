@@ -1,9 +1,9 @@
-/* 录制与回放：状态 / 设置 / 事故片段 / 录播课 / 分段回放
+/* 录制与回放：三个子页（常规录制 / 事故录制 / 录课）
  *
- * 交互约定（按老师反馈）：
- *   - 点「播放」弹出播放器（弹窗），不把页面滚到底部；
- *   - 没有「导出」按钮，下载收进播放器右上角「⋯」菜单；
- *   - 每条都能单独删，也能勾选后批量删。
+ * 约定：
+ *   - 录像都在本页弹窗里播放（不跳转、不滚到底部）；
+ *   - 没有「导出」，下载在弹窗右上角「⋯」里；
+ *   - 列表支持单条删除 + 勾选批量删除。
  */
 (() => {
   const { $, api, toast, esc } = CC;
@@ -11,12 +11,12 @@
   let status = null;
   let timer = null;
 
-  /* ------------------------------------------------------------------ 工具 */
+  /* ---------------------------------------------------------------- 小工具 */
   function fmtBytes(n) {
     n = Number(n || 0);
     if (n < 1024) return n + " B";
-    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + " KB";
-    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(1) + " MB";
+    if (n < 1048576) return (n / 1024).toFixed(0) + " KB";
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
     return (n / 1073741824).toFixed(2) + " GB";
   }
 
@@ -31,7 +31,6 @@
 
   const localUrl = (kind, name) => "/rec/" + kind + "/" + encodeURIComponent(name);
 
-  /** 远端没有 /rec/ 静态路径：按块拉回来拼成 Blob。 */
   async function remoteBlob(kind, name, onProgress) {
     const CH = 32 * 1024;
     let offset = 0, total = 0;
@@ -53,11 +52,6 @@
     return new Blob(parts, { type: "video/mp4" });
   }
 
-  async function getUrl(kind, name, onProgress) {
-    if (!REMOTE) return localUrl(kind, name);
-    return URL.createObjectURL(await remoteBlob(kind, name, onProgress));
-  }
-
   /* ------------------------------------------------------- 播放器弹窗（⋯） */
   let modal = null;
 
@@ -76,7 +70,7 @@
         </div>
         <div class="rec-modal-menu hidden" id="rec-modal-menu">
           <button id="rec-modal-download" class="btn ghost">下载到本机</button>
-          <button id="rec-modal-delete" class="btn danger">删除这个片段</button>
+          <button id="rec-modal-delete" class="btn danger">删除这个</button>
         </div>
         <video id="rec-modal-video" controls playsinline preload="metadata"></video>
         <div class="rec-modal-tip" id="rec-modal-tip"></div>
@@ -105,21 +99,20 @@
     video.removeAttribute("src");
     video.load();
     tip.textContent = REMOTE ? "正在从设备拉取…" : "";
-    if (REMOTE) {
-      let blobUrl = null;
-      try {
-        blobUrl = await getUrl(kind, item.name, (p) => {
+    try {
+      if (REMOTE) {
+        const b = await remoteBlob(kind, item.name, (p) => {
           tip.textContent = "正在从设备拉取… " + Math.round(p * 100) + "%";
         });
-        video.src = blobUrl;
+        video.src = URL.createObjectURL(b);
         tip.textContent = "";
-      } catch (e) {
-        tip.textContent = "拉取失败：" + e.message;
+      } else {
+        video.src = localUrl(kind, item.name);
       }
-    } else {
-      video.src = localUrl(kind, item.name);
+      video.play().catch(() => {});
+    } catch (e) {
+      tip.textContent = "打不开：" + e.message;
     }
-    video.play().catch(() => {});
     $("rec-modal-download").onclick = () => download(kind, item.name);
     $("rec-modal-delete").onclick = async () => {
       if (!confirm("确定删除 " + item.name + " ？")) return;
@@ -129,48 +122,54 @@
   }
 
   async function download(kind, name) {
-    toast("开始下载…");
     try {
-      if (REMOTE) {
-        const b = await remoteBlob(kind, name);
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(b);
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } else {
-        const a = document.createElement("a");
-        a.href = localUrl(kind, name);
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
+      let href = localUrl(kind, name);
+      if (REMOTE) href = URL.createObjectURL(await remoteBlob(kind, name));
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
       toast("已开始下载：" + name);
     } catch (e) {
       toast("下载失败：" + e.message);
     }
   }
 
-  async function deleteOne(kind, name) {
-    await api("rec.delete", { kind, name });
-    toast("已删除：" + name);
-    await loadFiles();
+  function deleteOne(kind, name) {
+    return api("rec.delete", { kind, name }).then(() => {
+      toast("已删除：" + name);
+      return loadAll();
+    });
+  }
+
+  function batchDelete(tbodyId, allCheckboxId) {
+    const picks = [...document.querySelectorAll("#" + tbodyId + " .rec-pick:checked")];
+    if (!picks.length) { toast("先勾选要删除的"); return; }
+    if (!confirm("确定删除选中的 " + picks.length + " 个？删了找不回来。")) return;
+    let ok = 0;
+    const jobs = picks.map((p) => api("rec.delete", { kind: p.dataset.kind, name: p.dataset.name })
+      .then(() => { ok++; })
+      .catch(() => {}));
+    Promise.all(jobs).then(() => {
+      toast("已删除 " + ok + " 个");
+      loadAll();
+    });
   }
 
   /* ------------------------------------------------------------------ 列表 */
-  function row(kind, f, listKind) {
+  function row(kind, f, labelText) {
     const tr = document.createElement("tr");
     const ck = document.createElement("td");
     ck.innerHTML = '<input type="checkbox" class="rec-pick" data-kind="' + kind
       + '" data-name="' + esc(f.name) + '">';
     const nm = document.createElement("td");
-    nm.textContent = f.name;
+    nm.textContent = labelText || f.name;
     const sz = document.createElement("td");
     sz.textContent = fmtBytes(f.size);
     const tm = document.createElement("td");
-    tm.textContent = fmtTime(f.at);
+    tm.textContent = fmtTime(f.at || f.start);
     const op = document.createElement("td");
     const play = document.createElement("button");
     play.className = "mini";
@@ -179,201 +178,217 @@
     const del = document.createElement("button");
     del.className = "mini danger";
     del.textContent = "删除";
-    del.onclick = async () => {
+    del.onclick = () => {
       if (!confirm("确定删除 " + f.name + " ？")) return;
-      await deleteOne(kind, f.name);
+      deleteOne(kind, f.name);
     };
     op.append(play, del);
     tr.append(ck, nm, sz, tm, op);
     return tr;
   }
 
-  async function loadFiles() {
-    const d = await api("rec.events", {});
-    const ev = d.events || [], ls = d.lessons || [];
-    const evBody = $("rec-ev-body"), lsBody = $("rec-ls-body");
+  async function loadAll() {
+    const [ev, seg] = await Promise.all([
+      api("rec.events", {}),
+      api("rec.segments", { limit: 60 }),
+    ]);
+    const events = ev.events || [], lessons = ev.lessons || [];
+    const segs = seg.segments || [];
+
+    const evBody = $("rec-ev-body");
     evBody.innerHTML = "";
+    events.forEach((f) => evBody.appendChild(row("event", f)));
+    $("rec-ev-empty").classList.toggle("hidden", events.length > 0);
+    $("rec-ev-count").textContent = "共 " + events.length + " 个";
+
+    const lsBody = $("rec-ls-body");
     lsBody.innerHTML = "";
-    ev.forEach((f) => evBody.appendChild(row("event", f)));
-    ls.forEach((f) => lsBody.appendChild(row("lesson", f)));
-    $("rec-ev-empty").classList.toggle("hidden", ev.length > 0);
-    $("rec-ls-empty").classList.toggle("hidden", ls.length > 0);
-    $("rec-ev-count").textContent = "共 " + ev.length + " 个";
-  }
-
-  async function loadSegments() {
-    const d = await api("rec.segments", { limit: 40 });
-    const list = d.segments || [];
-    const body = $("rec-seg-body");
-    body.innerHTML = "";
-    list.slice().reverse().forEach((f) => {
-      const tr = document.createElement("tr");
-      const nm = document.createElement("td");
-      nm.textContent = f.name;
-      const sz = document.createElement("td");
-      sz.textContent = fmtBytes(f.size);
-      const op = document.createElement("td");
-      const play = document.createElement("button");
-      play.className = "mini";
-      play.textContent = "播放";
-      play.onclick = () => openPlayer("ring", f);
-      op.appendChild(play);
-      tr.append(nm, sz, op);
-      body.appendChild(tr);
+    lessons.forEach((f) => {
+      const label = (f.title || f.name) + (f.teacher ? "（" + f.teacher + "）" : "");
+      lsBody.appendChild(row("lesson", f, label));
     });
-    $("rec-seg-empty").classList.toggle("hidden", list.length > 0);
+    $("rec-ls-empty").classList.toggle("hidden", lessons.length > 0);
+    $("rec-ls-count").textContent = "共 " + lessons.length + " 个";
+
+    const segBody = $("rec-seg-body");
+    segBody.innerHTML = "";
+    segs.slice().reverse().forEach((f) => segBody.appendChild(row("ring", f)));
+    $("rec-seg-empty").classList.toggle("hidden", segs.length > 0);
+    $("rec-seg-count").textContent = "共 " + segs.length + " 段";
   }
 
-  /* ------------------------------------------------------------ 批量删除 */
-  async function batchDelete(listId) {
-    const picks = [...document.querySelectorAll("#" + listId + " .rec-pick:checked")];
-    if (!picks.length) { toast("先勾选要删除的片段"); return; }
-    if (!confirm("确定删除选中的 " + picks.length + " 个片段？删了找不回来。")) return;
-    let ok = 0;
-    for (const p of picks) {
-      try {
-        await api("rec.delete", { kind: p.dataset.kind, name: p.dataset.name });
-        ok++;
-      } catch (e) { /* 继续删其它的 */ }
+  /* ------------------------------------------------------------ 存储估算 */
+  let estTimer = null;
+
+  function scheduleEstimate() {
+    if (estTimer) clearTimeout(estTimer);
+    estTimer = setTimeout(runEstimate, 250);
+  }
+
+  async function runEstimate() {
+    try {
+      const d = await api("rec.estimate", {
+        profile: $("rec-profile").value,
+        hours: Number($("rec-keep-hours").value || 1),
+      });
+      $("rec-est-need").textContent = fmtBytes(d.need_bytes);
+      $("rec-est-free").textContent = fmtBytes(d.free_bytes);
+      $("rec-est-after").textContent = fmtBytes(d.free_after);
+      $("rec-est-after").style.color = d.free_after < 0 ? "#dc2626" : "";
+      $("rec-est-warn").classList.toggle("hidden", !!d.enough);
+    } catch (e) {
+      $("rec-est-need").textContent = "—";
     }
-    toast("已删除 " + ok + " 个");
-    await loadFiles();
   }
 
   /* ------------------------------------------------------------------ 状态 */
   function renderStatus(s) {
     status = s;
     const on = !!s.on;
-    $("rec-btn-toggle").textContent = on ? "停止录制" : "开启录制";
+    $("rec-btn-toggle").textContent = on ? "停止常规录制" : "开启常规录制";
     $("rec-btn-toggle").className = "btn " + (on ? "danger" : "primary");
-    const parts = [];
-    parts.push(on ? "● 录制中" : "○ 未录制");
+    const parts = [on ? "● 正在保存" : (s.capturing ? "◐ 仅缓存（未保存）" : "○ 未录制")];
     if (s.width && s.height) parts.push(s.width + "×" + s.height);
     parts.push((s.fps || 0) + " fps");
-    parts.push((s.bps ? (s.bps / 1000000).toFixed(1) : "?") + " Mbps");
-    parts.push("分段 " + (s.segs || 0) + " 个");
+    parts.push("保留 " + (s.keep_hours || 0) + " 小时");
+    parts.push("已有分段 " + (s.segs || 0) + " 个");
     if (s.cam_error) parts.push("摄像头：" + s.cam_error);
     $("rec-status-line").textContent = parts.join("　·　");
 
-    $("rec-bps").value = s.bps || 1200000;
-    $("rec-bps-label").textContent = ((s.bps || 1200000) / 1000000).toFixed(1) + " Mbps";
-    $("rec-fps").value = s.fps || 10;
-    $("rec-seg").value = s.seg_sec || 5;
-    $("rec-cont").value = s.rec_cont_days || 0;
+    if (document.activeElement !== $("rec-profile")) $("rec-profile").value = s.profile || "720p";
+    if (document.activeElement !== $("rec-fps")) $("rec-fps").value = s.fps || 10;
+    if (document.activeElement !== $("rec-keep-hours")) $("rec-keep-hours").value = s.keep_hours || 24;
 
-    $("rec-cb-sound").checked = !!s.rec_sound_on;
-    $("rec-cb-motion").checked = !!s.rec_motion_on;
-    $("rec-cb-power").checked = !!s.rec_power_alarm;
-    $("rec-cb-audio").checked = !!s.rec_audio;
-    $("rec-sens").value = s.rec_motion_sensitivity || 0;
-    $("rec-sens-label").textContent = ["保守", "中等", "灵敏"][s.rec_motion_sensitivity || 0] || "中等";
-    $("rec-keep").value = s.rec_event_keep_days || 30;
-    $("rec-pwd-hint").textContent = s.unlock_pwd_set
-      ? "当前：已设管理密码（进设置要输；输对才解除限制且不录像）"
-      : "当前：无密码（进入设置不校验；解除限制时会静默录一段）";
+    $("rec-inc-reset").checked = !!s.inc_reset_pwd;
+    $("rec-inc-power").checked = !!s.inc_power;
+    $("rec-inc-bg").checked = !!s.inc_background;
+    $("rec-inc-motion").checked = !!s.inc_motion;
+    if (document.activeElement !== $("rec-pre-min")) $("rec-pre-min").value = s.pre_min || 3;
+    if (document.activeElement !== $("rec-post-min")) $("rec-post-min").value = s.post_min || 3;
+    if (document.activeElement !== $("rec-event-days")) $("rec-event-days").value = s.rec_event_keep_days || 30;
 
-    const est = s.est || {};
-    if (est.bytes_per_hour) {
-      $("rec-est").textContent = "存储估算：每小时约 " + fmtBytes(est.bytes_per_hour)
-        + "，24 小时约 " + fmtBytes(est.bytes_per_day)
-        + "；剩余空间 " + fmtBytes(s.free_bytes)
-        + "，当前设置可录约 " + (est.days_24h || 0) + " 天";
-    } else {
-      $("rec-est").textContent = "存储估算：—";
+    if (document.activeElement !== $("rec-lesson-profile")) {
+      $("rec-lesson-profile").value = s.lesson_profile || "720p";
     }
+    if (document.activeElement !== $("rec-lesson-fps")) {
+      $("rec-lesson-fps").value = s.lesson_fps || 10;
+    }
+    const running = !!s.lesson_running;
+    $("rec-btn-lesson").textContent = running ? "结束录课" : "开始录课";
+    $("rec-btn-lesson").className = "btn " + (running ? "danger" : "primary");
+    $("rec-lesson-status").textContent = running ? "● 正在录课" : "";
   }
 
   async function refresh() {
     try {
-      const s = await api("rec.status", {});
-      renderStatus(s);
-      await loadFiles();
-      await loadSegments();
+      renderStatus(await api("rec.status", {}));
+      await loadAll();
     } catch (e) {
       const el = $("rec-msg");
       if (el) el.innerHTML = '<p class="hint">读取失败：' + esc(e.message) + "</p>";
     }
   }
 
-  /* -------------------------------------------------------------------- 初始化 */
+  /* ------------------------------------------------------------------ 初始化 */
   registerPage("rec", {
     init() {
+      // 子页切换
+      document.querySelectorAll(".rec-tab").forEach((b) => {
+        b.onclick = () => {
+          document.querySelectorAll(".rec-tab").forEach((x) => x.classList.remove("active"));
+          b.classList.add("active");
+          ["normal", "incident", "lesson"].forEach((t) => {
+            $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab);
+          });
+        };
+      });
+
       $("rec-btn-toggle").onclick = async () => {
         const on = status && status.on;
         await api("rec.set", { rec_on: !on });
-        toast(on ? "已停止录制" : "已开启录制");
+        toast(on ? "已停止常规录制" : "已开启常规录制");
         refresh();
       };
       $("rec-btn-snap").onclick = async () => {
         await api("rec.trigger", { type: "manual" });
-        toast("已触发一次事故录像（前后各 3 分钟）");
-        setTimeout(refresh, 1200);
+        toast("已手动存一段（事故前/后按设置）");
+        setTimeout(refresh, 1500);
       };
-      $("rec-bps").oninput = () => {
-        $("rec-bps-label").textContent = ($("rec-bps").value / 1000000).toFixed(1) + " Mbps";
-      };
-      $("rec-sens").oninput = () => {
-        $("rec-sens-label").textContent = ["保守", "中等", "灵敏"][Number($("rec-sens").value)] || "中等";
-      };
+      $("rec-profile").onchange = scheduleEstimate;
+      $("rec-keep-hours").oninput = scheduleEstimate;
+      $("rec-fps").oninput = scheduleEstimate;
+
       $("rec-btn-save").onclick = async () => {
+        const fps = Number($("rec-fps").value);
+        const hours = Number($("rec-keep-hours").value);
+        if (!(fps >= 1 && fps <= 30)) { toast("帧数请填 1~30"); return; }
+        if (!(hours >= 1 && hours <= 2400)) { toast("保存小时数请填 1~2400"); return; }
         await api("rec.set", {
-          rec_bps: Number($("rec-bps").value),
-          rec_fps: Number($("rec-fps").value),
-          rec_seg_sec: Number($("rec-seg").value),
-          rec_cont_days: Number($("rec-cont").value),
+          rec_profile: $("rec-profile").value,
+          rec_fps: fps,
+          rec_keep_hours: hours,
         });
-        toast("录制设置已保存");
+        toast("已保存并应用");
         refresh();
       };
+
       $("rec-btn-inc-save").onclick = async () => {
         await api("rec.set", {
-          rec_sound_on: $("rec-cb-sound").checked,
-          rec_motion_on: $("rec-cb-motion").checked,
-          rec_power_alarm: $("rec-cb-power").checked,
-          rec_audio: $("rec-cb-audio").checked,
-          rec_motion_sensitivity: Number($("rec-sens").value),
-          rec_event_keep_days: Number($("rec-keep").value || 30),
+          rec_inc_reset_pwd: $("rec-inc-reset").checked,
+          rec_inc_power: $("rec-inc-power").checked,
+          rec_inc_background: $("rec-inc-bg").checked,
+          rec_inc_motion: $("rec-inc-motion").checked,
+          rec_pre_min: Number($("rec-pre-min").value || 3),
+          rec_post_min: Number($("rec-post-min").value || 3),
+          rec_event_keep_days: Number($("rec-event-days").value || 30),
         });
-        toast("事故录像设置已保存");
+        toast("事故录制设置已保存");
         refresh();
       };
-      $("rec-btn-pwd").onclick = async () => {
-        await api("rec.unlock.pwd.set", { pwd: ($("rec-pwd").value || "").trim() });
-        $("rec-pwd").value = "";
-        toast("密码已保存");
-        refresh();
-      };
-      $("rec-btn-pwd-reset").onclick = async () => {
-        if (!confirm("重置会清空密码，并静默录一段。继续？")) return;
-        await api("rec.unlock.pwd.reset", {});
-        toast("密码已重置");
-        refresh();
-      };
+
       $("rec-btn-lesson").onclick = async () => {
-        if (status && status.lesson) {
+        if (status && status.lesson_running) {
           await api("rec.lesson.stop", {});
-          toast("录播课已结束");
+          toast("录课已结束，正在归档");
+          setTimeout(refresh, 2000);
         } else {
-          const r = await api("rec.lesson.start", { name: $("rec-lesson-name").value || "" });
-          if (r && r.ok === false) toast(r.reason || "空间不足，无法开始");
-          else toast("已开始录课");
+          const name = ($("rec-lesson-name").value || "").trim();
+          if (!name) { toast("课程名称必填"); $("rec-lesson-name").focus(); return; }
+          const r = await api("rec.lesson.start", {
+            name,
+            teacher: ($("rec-lesson-teacher").value || "").trim(),
+            profile: $("rec-lesson-profile").value,
+            fps: Number($("rec-lesson-fps").value || 10),
+          });
+          if (r && r.ok === false) toast("开始失败（可能空间不足）");
+          else toast("已开始录课：" + name);
+          refresh();
         }
-        refresh();
       };
+
       $("rec-ev-refresh").onclick = () => refresh();
+      $("rec-seg-refresh").onclick = () => refresh();
+      $("rec-ls-refresh").onclick = () => refresh();
       $("rec-ev-del").onclick = () => batchDelete("rec-ev-body");
+      $("rec-seg-del").onclick = () => batchDelete("rec-seg-body");
       $("rec-ls-del").onclick = () => batchDelete("rec-ls-body");
       $("rec-ev-all").onchange = () => {
         document.querySelectorAll("#rec-ev-body .rec-pick").forEach((c) => { c.checked = $("rec-ev-all").checked; });
       };
+      $("rec-seg-all").onchange = () => {
+        document.querySelectorAll("#rec-seg-body .rec-pick").forEach((c) => { c.checked = $("rec-seg-all").checked; });
+      };
       $("rec-ls-all").onchange = () => {
         document.querySelectorAll("#rec-ls-body .rec-pick").forEach((c) => { c.checked = $("rec-ls-all").checked; });
       };
+
       refresh();
+      scheduleEstimate();
       timer = setInterval(refresh, 5000);
     },
     destroy() {
       if (timer) { clearInterval(timer); timer = null; }
+      if (estTimer) { clearTimeout(estTimer); estTimer = null; }
       closeModal();
     },
   });

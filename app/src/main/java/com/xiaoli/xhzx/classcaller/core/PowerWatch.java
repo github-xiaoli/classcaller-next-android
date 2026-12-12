@@ -81,14 +81,17 @@ public final class PowerWatch {
 
     private static void onPowerLost(Context ctx) {
         Store.get().log("rec.power", "检测到电源被断开");
-        try {
-            Rec.get(ctx).trigger("power");
-        } catch (Throwable ignored) {
+        boolean rec = Cfg.get(ctx).bool("rec_inc_power");
+        if (rec) {
+            // 勾了「恶意断电」才录事故，并且同时发警报
+            try {
+                Rec.get(ctx).trigger("power");
+            } catch (Throwable ignored) {
+            }
+            startAlarm(ctx);
+        } else {
+            Store.get().log("rec.power", "未勾选「恶意断电」，不录像也不报警");
         }
-        if (!Cfg.get(ctx).bool("rec_power_alarm")) {
-            return;
-        }
-        startAlarm(ctx);
     }
 
     private static void onPowerBack(Context ctx) {

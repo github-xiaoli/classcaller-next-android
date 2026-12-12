@@ -34,7 +34,7 @@ public class SettingsMenuTab {
         box.addView(head("个性化与播报", "叫号播报话术、播放次数、提示音、音量", "personal"));
         box.addView(head("网络与连接", "局域网端口与 PIN、信令地址、开机自启", "network"));
         box.addView(head("设备保护（提权）", "禁止改音量/装应用、Kiosk、Dhizuku 授权", "priv"));
-        box.addView(head("录制与事故录像", "环形缓冲、事故触发、断电警报、录播课", "rec"));
+        box.addView(head("录制", "常规录制 / 事故录制 / 录课", "rec"));
         box.addView(head("名条 / 监控 / 日志", "名条管理、本机预览监控、运行日志", "more"));
         box.addView(head("软件更新", "更新策略、检查更新、内测通道", "update"));
         box.addView(head("关于与本机信息", "版本号、一键自检、设备信息", "about"));

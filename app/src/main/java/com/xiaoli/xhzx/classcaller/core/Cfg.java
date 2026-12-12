@@ -88,7 +88,17 @@ public final class Cfg {
         d.put("beta_channel", false);   // 内测开关
 
         // ---------- 录制（监控录像 / 事故录像 / 录播课） ----------
-        d.put("rec_on", false);
+        d.put("rec_on", false);              // 常规录制开关
+        d.put("rec_profile", "720p");        // 清晰度：480p / 720p / 1080p（保持 4:3）
+        d.put("rec_keep_hours", 24);         // 连续录像滚动保留小时数 1~2400
+        d.put("rec_inc_reset_pwd", true);    // 事故触发：无密码进设置（重置密码）
+        d.put("rec_inc_power", true);        // 事故触发：恶意断电（同时发警报）
+        d.put("rec_inc_background", true);   // 事故触发：退到后台
+        d.put("rec_inc_motion", true);       // 事故触发：画面变化
+        d.put("rec_pre_min", 3);             // 事故前 分钟
+        d.put("rec_post_min", 3);            // 事故后 分钟
+        d.put("rec_lesson_profile", "720p"); // 录课清晰度
+        d.put("rec_lesson_fps", 10);         // 录课帧数
         d.put("rec_audio", true);            // 是否把声音录进 MP4              // 是否开启常开环形缓冲（默认关，老师自己开）
         d.put("rec_bps", 1200000);           // 视频码率（bps），1.2Mbps ≈ 0.54GB/小时
         d.put("rec_fps", 10);                // 录制帧率（低帧率省空间）
