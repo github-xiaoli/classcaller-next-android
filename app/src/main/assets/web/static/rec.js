@@ -12,6 +12,14 @@
   let timer = null;
 
   /* ---------------------------------------------------------------- 小工具 */
+  /** 在指定卡片里留一行提示（成功/失败都能看见）。 */
+  function note(id, text, ok) {
+    const el = $(id);
+    if (!el) return;
+    el.innerHTML = '<p class="hint" style="color:' + (ok === false ? "#b91c1c" : "#15803d")
+      + '">' + esc(text) + "</p>";
+  }
+
   function fmtBytes(n) {
     n = Number(n || 0);
     if (n < 1024) return n + " B";
@@ -328,7 +336,7 @@
           rec_fps: fps,
           rec_keep_hours: hours,
         });
-        toast("已保存并应用");
+        note("rec-set-msg", "已保存并应用：" + $("rec-profile").value + " / " + fps + "fps / 保留 " + hours + " 小时");
         refresh();
       };
 
@@ -342,14 +350,14 @@
           rec_post_min: Number($("rec-post-min").value || 3),
           rec_event_keep_days: Number($("rec-event-days").value || 30),
         });
-        toast("事故录制设置已保存");
+        note("rec-inc-msg", "事故录制设置已保存");
         refresh();
       };
 
       $("rec-btn-lesson").onclick = async () => {
         if (status && status.lesson_running) {
           await api("rec.lesson.stop", {});
-          toast("录课已结束，正在归档");
+          note("rec-lesson-msg", "录课已结束，正在归档…");
           setTimeout(refresh, 2000);
         } else {
           const name = ($("rec-lesson-name").value || "").trim();
@@ -360,8 +368,8 @@
             profile: $("rec-lesson-profile").value,
             fps: Number($("rec-lesson-fps").value || 10),
           });
-          if (r && r.ok === false) toast("开始失败（可能空间不足）");
-          else toast("已开始录课：" + name);
+          if (r && r.ok === false) note("rec-lesson-msg", "开始失败（可能空间不足）", false);
+          else note("rec-lesson-msg", "已开始录课：" + name);
           refresh();
         }
       };
