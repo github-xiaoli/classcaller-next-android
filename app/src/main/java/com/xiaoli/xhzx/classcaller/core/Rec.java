@@ -1461,6 +1461,8 @@ public final class Rec {
                 return Long.compare(b.lastModified(), a.lastModified());
             }
         });
+        // 录课的元信息（课程名/教师/起止时间）存在 index.jsonl 里
+        java.util.Map<String, JSONObject> meta = lessons ? lessonMeta() : null;
         for (File f : list) {
             try {
                 JSONObject o = new JSONObject();
@@ -1468,11 +1470,51 @@ public final class Rec {
                 o.put("size", f.length());
                 o.put("at", f.lastModified());
                 o.put("kind", lessons ? "lesson" : "event");
+                if (meta != null && meta.containsKey(f.getName())) {
+                    JSONObject m = meta.get(f.getName());
+                    o.put("title", m.optString("title"));
+                    o.put("teacher", m.optString("teacher"));
+                    o.put("start", m.optLong("start", f.lastModified()));
+                    o.put("end", m.optLong("end", 0));
+                    o.put("profile", m.optString("profile"));
+                    o.put("fps", m.optInt("fps", 0));
+                }
                 arr.put(o);
             } catch (Throwable ignored) {
             }
         }
         return arr;
+    }
+
+    /** 读 lessonDir/index.jsonl → 文件名 → 元信息。 */
+    private java.util.Map<String, JSONObject> lessonMeta() {
+        java.util.Map<String, JSONObject> map = new java.util.HashMap<String, JSONObject>();
+        try {
+            File idx = new File(lessonDir, "index.jsonl");
+            if (!idx.exists()) {
+                return map;
+            }
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(idx), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (line.length() == 0) {
+                    continue;
+                }
+                try {
+                    JSONObject o = Json.parse(line);
+                    String nm = o.optString("name");
+                    if (nm != null && nm.length() > 0) {
+                        map.put(nm, o);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            br.close();
+        } catch (Throwable ignored) {
+        }
+        return map;
     }
 
     // ------------------------------------------------------------------ 开机对账
