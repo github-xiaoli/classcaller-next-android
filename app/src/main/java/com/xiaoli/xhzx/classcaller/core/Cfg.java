@@ -89,7 +89,8 @@ public final class Cfg {
 
         // ---------- 录制（监控录像 / 事故录像 / 录播课） ----------
         d.put("rec_on", false);              // 常规录制开关
-        d.put("rec_profile", "720p");        // 清晰度：480p / 720p / 1080p（保持 4:3）
+        d.put("rec_profile", "720p");
+        d.put("rec_camera", 0);             // 录制用哪个摄像头：0=后置 1=前置        // 清晰度：480p / 720p / 1080p（保持 4:3）
         d.put("rec_keep_hours", 24);         // 连续录像滚动保留小时数 1~2400
         d.put("rec_inc_reset_pwd", true);    // 事故触发：无密码进设置（重置密码）
         d.put("rec_inc_power", true);        // 事故触发：恶意断电（同时发警报）
@@ -256,6 +257,9 @@ public final class Cfg {
                 } else if ("camera_fps".equals(key)) {
                     lo = 1;
                     hi = 30;
+                } else if ("rec_camera".equals(key)) {
+                    lo = 0;
+                    hi = 1;
                 } else if ("camera_index".equals(key)) {
                     lo = 0;
                     hi = 9;
@@ -275,7 +279,13 @@ public final class Cfg {
                     hi = 600;
                 } else if ("rec_seg_sec".equals(key)) {
                     lo = 2;
-                    hi = 30;
+                    hi = 120;          // 常规录制按整分钟切，需要 60
+                } else if ("rec_pre_min".equals(key) || "rec_post_min".equals(key)) {
+                    lo = 0;
+                    hi = 120;
+                } else if ("rec_keep_hours".equals(key)) {
+                    lo = 1;
+                    hi = 2400;
                 } else if ("rec_fps".equals(key)) {
                     lo = 1;
                     hi = 30;

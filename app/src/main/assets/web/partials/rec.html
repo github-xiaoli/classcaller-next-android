@@ -37,6 +37,14 @@
           <em>保持 4:3，不裁画面</em>
         </label>
         <label class="rec-field">
+          <span>使用哪个摄像头</span>
+          <select id="rec-camera">
+            <option value="0">后置摄像头</option>
+            <option value="1">前置摄像头</option>
+          </select>
+          <em>换摄像头会立刻重开预览</em>
+        </label>
+        <label class="rec-field">
           <span>帧数（1~30）</span>
           <input id="rec-fps" type="number" min="1" max="30">
           <em>越低越省空间，10 帧足够看画面</em>

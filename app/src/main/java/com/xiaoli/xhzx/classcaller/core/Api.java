@@ -164,6 +164,7 @@ public final class Api {
                 o.put("lesson_profile", cc.str("rec_lesson_profile"));
                 o.put("lesson_fps", cc.num("rec_lesson_fps"));
                 o.put("lesson_running", Rec.get(ctx).lessonRunning());
+                o.put("rec_camera", cc.num("rec_camera"));
                 o.put("rec_motion_sensitivity", cc.num("rec_motion_sensitivity"));
                 o.put("rec_event_keep_days", cc.num("rec_event_keep_days"));
                 o.put("rec_cont_days", cc.num("rec_cont_days"));
@@ -218,7 +219,7 @@ public final class Api {
                         "rec_event_keep_days", "rec_lesson_keep_days",
                         "rec_inc_reset_pwd", "rec_inc_power", "rec_inc_background",
                         "rec_inc_motion", "rec_motion_sensitivity",
-                        "rec_lesson_profile", "rec_lesson_fps", "rec_audio"};
+                        "rec_lesson_profile", "rec_lesson_fps", "rec_audio", "rec_camera"};
                 for (String k : keys) {
                     if (p.has(k)) {
                         patch.put(k, p.opt(k));
@@ -237,7 +238,8 @@ public final class Api {
                     // 开关"录声音"要立刻生效：关掉就停麦克风与音轨，打开就重新起
                     Rec.get(ctx).reloadAudio();
                 }
-                if (patch.containsKey("rec_profile") || patch.containsKey("rec_fps")) {
+                if (patch.containsKey("rec_profile") || patch.containsKey("rec_fps")
+                        || patch.containsKey("rec_camera")) {
                     Rec.get(ctx).reloadParams();   // 换清晰度/帧数立即生效
                 }
                 return one("config", updated);

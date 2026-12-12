@@ -98,6 +98,7 @@ final class Mux {
                 // 源轨 → 输出轨
                 Map<Integer, Integer> map = new LinkedHashMap<Integer, Integer>();
                 Map<Integer, Long> segStartPts = new LinkedHashMap<Integer, Long>();
+                boolean segBad = false;
                 try {
                     for (int i = 0; i < ex.getTrackCount(); i++) {
                         MediaFormat f;
@@ -118,8 +119,10 @@ final class Mux {
                             // 拼进去会因为 SPS/PPS 不一致导致整段花屏、解码器报 non-existing PPS
                             MediaFormat outFmt = muxerFormat(outTrackByMime, mime);
                             if (!sameFormat(outFmt, f)) {
-                                skipped++;
-                                continue;
+                                // 只要有一条轨对不上就整段丢掉：
+                                // 只写一半会造成"音频比视频长几十秒"，播放时画面早早卡住
+                                segBad = true;
+                                break;
                             }
                         }
                         if (!started) {
@@ -155,7 +158,8 @@ final class Mux {
                         segStartPts.put(i, firstPts < 0 ? 0L : firstPts);
                     }
 
-                    if (map.isEmpty()) {
+                    if (segBad || map.isEmpty()) {
+                        skipped++;
                         continue;
                     }
                     if (!started) {

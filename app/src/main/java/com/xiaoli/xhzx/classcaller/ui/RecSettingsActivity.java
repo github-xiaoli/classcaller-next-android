@@ -152,6 +152,11 @@ public class RecSettingsActivity extends Activity {
         final android.widget.Spinner prof = profileSpinner(c.str("rec_profile"));
         content.addView(prof);
 
+        content.addView(fieldLabel("使用哪个摄像头",
+                "后置对着教室，前置对着讲台；换摄像头会立刻重开预览。"));
+        final android.widget.Spinner camSpinner = cameraSpinner(c.num("rec_camera"));
+        content.addView(camSpinner);
+
         content.addView(fieldLabel("帧数（1~30）", "每秒录几帧，10 帧足够看画面。"));
         final EditText fps = number("", c.num("rec_fps"));
         content.addView(fps);
@@ -196,6 +201,7 @@ public class RecSettingsActivity extends Activity {
                     return;
                 }
                 put("rec_profile", profileValue(prof));
+                put("rec_camera", camSpinner.getSelectedItemPosition() == 0 ? 0 : 1);
                 put("rec_fps", f);
                 put("rec_keep_hours", h);
                 rec.reloadParams();
@@ -589,6 +595,16 @@ public class RecSettingsActivity extends Activity {
         });
         d.show();
         vv.start();
+    }
+
+    /** 摄像头下拉：后置 / 前置。 */
+    private android.widget.Spinner cameraSpinner(int cur) {
+        android.widget.Spinner sp = new android.widget.Spinner(this);
+        sp.setAdapter(new android.widget.ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"后置摄像头", "前置摄像头"}));
+        sp.setSelection(cur == 1 ? 1 : 0);
+        return sp;
     }
 
     /** 清晰度下拉：480P / 720P / 1080P。 */

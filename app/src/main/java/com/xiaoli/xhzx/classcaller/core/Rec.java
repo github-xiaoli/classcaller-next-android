@@ -315,7 +315,7 @@ public final class Rec {
         try {
             applyRecParams();
             Cfg c = Cfg.get(ctx);
-            Cameras.live().ensure(c.num("camera_index"), profile, fps);
+            Cameras.live().ensure(cfgIntZ("rec_camera", 0), profile, fps);
             Store.get().log("rec", "录制参数已更新：" + profile + " / " + fps + "fps / "
                     + (bitrate / 1000000.0) + "Mbps");
         } catch (Throwable e) {
@@ -342,7 +342,7 @@ public final class Rec {
         // 否则 setPreviewCallback 一次都不回调 → 录出来 0 帧。
         try {
             Cfg c = Cfg.get(ctx);
-            Cameras.live().ensure(c.num("camera_index"), c.str("camera_quality"), fps);
+            Cameras.live().ensure(cfgIntZ("rec_camera", 0), c.str("camera_quality"), fps);
             ensureForeground();
             Store.get().log("rec", "已为录制打开摄像头会话");
         } catch (Throwable e) {
@@ -833,8 +833,11 @@ public final class Rec {
                     if (ptsEpoch == 0) {
                         ptsEpoch = nowMs;
                     }
+                    // 时间戳必须跟着"真实时钟"走：摄像头实际只有 6~7 帧/秒时，
+                    // 如果按"帧序号 × 1/fps"算，视频时间轴会比真实时间短（实测 60 秒的段只有 37 秒），
+                    // 合并后就和音频错开了。
                     long stepUs = 1_000_000L / Math.max(1, fps);
-                    long ptsUs = encFrameIndex * stepUs;
+                    long ptsUs = Math.max(0, (nowMs - ptsEpoch) * 1000L);
                     encFrameIndex++;
                     if (ptsUs <= lastVideoPtsUs) {
                         ptsUs = lastVideoPtsUs + stepUs;
@@ -1363,7 +1366,7 @@ public final class Rec {
             this.fps = lessonFps;
             this.bitrate = bitrateFor(lessonProfile);
             Cfg c = Cfg.get(ctx);
-            Cameras.live().ensure(c.num("camera_index"), lessonProfile, lessonFps);
+            Cameras.live().ensure(cfgIntZ("rec_camera", 0), lessonProfile, lessonFps);
         } catch (Throwable e) {
             Store.get().log("rec.lesson", "切换录课清晰度失败：" + e.getMessage());
         }
@@ -1428,7 +1431,7 @@ public final class Rec {
             try {
                 applyRecParams();
                 Cfg c = Cfg.get(ctx);
-                Cameras.live().ensure(c.num("camera_index"), profile, fps);
+                Cameras.live().ensure(cfgIntZ("rec_camera", 0), profile, fps);
             } catch (Throwable ignored) {
             }
             return out.getName();
@@ -1620,7 +1623,7 @@ public final class Rec {
             Store.get().log("rec.cam", "超过 15 秒没收到画面帧，重开摄像头预览");
             Cameras.live().close();
             Cfg c = Cfg.get(ctx);
-            Cameras.live().ensure(c.num("camera_index"), c.str("camera_quality"), fps);
+            Cameras.live().ensure(cfgIntZ("rec_camera", 0), c.str("camera_quality"), fps);
             lastFrameAt = now;
         } catch (Throwable e) {
             Store.get().log("rec.cam", "重开摄像头失败：" + e.getMessage());

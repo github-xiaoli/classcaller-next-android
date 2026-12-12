@@ -265,6 +265,9 @@
 
     if (document.activeElement !== $("rec-profile")) $("rec-profile").value = s.profile || "720p";
     if (document.activeElement !== $("rec-fps")) $("rec-fps").value = s.fps || 10;
+    if (s.rec_camera !== undefined && document.activeElement !== $("rec-camera")) {
+      $("rec-camera").value = String(s.rec_camera);
+    }
     if (document.activeElement !== $("rec-keep-hours")) $("rec-keep-hours").value = s.keep_hours || 24;
 
     $("rec-inc-reset").checked = !!s.inc_reset_pwd;
@@ -333,6 +336,7 @@
         if (!(hours >= 1 && hours <= 2400)) { toast("保存小时数请填 1~2400"); return; }
         await api("rec.set", {
           rec_profile: $("rec-profile").value,
+          rec_camera: Number($("rec-camera").value || 0),
           rec_fps: fps,
           rec_keep_hours: hours,
         });
