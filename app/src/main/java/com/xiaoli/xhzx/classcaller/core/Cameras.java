@@ -233,8 +233,23 @@ public final class Cameras {
             int bestScore = Integer.MAX_VALUE;
             for (Camera.Size s : sizes) {
                 int longSide = Math.max(s.width, s.height);
-                // 别超过目标宽度太多，也尽量选 4:3 的（JPEG 更小、视野更大）
+                int shortSide = Math.min(s.width, s.height);
+                // 打分：长边接近目标 + 必须是接近 4:3 的横画幅
+                // （曾经选到 720x720 方图，录出来是方的；方图/竖图直接重罚）
                 int score = Math.abs(longSide - targetW);
+                double ratio = shortSide == 0 ? 0 : (double) longSide / shortSide;
+                if (ratio > 2.2) {
+                    score += 3000;                       // 太狭长（16:9 之类）
+                }
+                if (Math.abs(ratio - 4.0 / 3.0) > 0.12) {
+                    score += 1200;                       // 不是 4:3
+                }
+                if (s.width == s.height) {
+                    score += 8000;                       // 方图，坚决不要
+                }
+                if (shortSide < 480) {
+                    score += 2000;                       // 太小看不清板书
+                }
                 if (s.width > 1920 || s.height > 1920) {
                     score += 5000;
                 }

@@ -102,7 +102,7 @@ public final class Cfg {
         d.put("rec_audio", true);            // 是否把声音录进 MP4              // 是否开启常开环形缓冲（默认关，老师自己开）
         d.put("rec_bps", 1200000);           // 视频码率（bps），1.2Mbps ≈ 0.54GB/小时
         d.put("rec_fps", 10);                // 录制帧率（低帧率省空间）
-        d.put("rec_seg_sec", 5);             // 分段长度（秒），越短越抗断电
+        d.put("rec_seg_sec", 60);             // 分段长度（秒），越短越抗断电
         d.put("rec_pre_sec", 180);           // 事件前窗口（秒），3 分钟
         d.put("rec_post_sec", 180);          // 事件后继续录（秒），3 分钟
         d.put("rec_cont_days", 0);         // 连续录像保留天数，0=只做 3 分钟环形

@@ -135,6 +135,13 @@ public class RecSettingsActivity extends Activity {
             public void onCheckedChanged(android.widget.CompoundButton v, boolean checked) {
                 rec.setEnabled(checked);
                 refreshEstimate();
+                // 列表是渲染时快照，开关变化后重绘一次
+                content.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        render();
+                    }
+                }, 1200);
             }
         });
         content.addView(on);
@@ -196,7 +203,10 @@ public class RecSettingsActivity extends Activity {
                 Ui.toast(RecSettingsActivity.this, "已保存并应用");
             }
         }));
-        content.addView(ghost("打开录制与回放网页（看录像/下载）", new View.OnClickListener() {
+        content.addView(sectionTitle("最近录像"));
+        addFileList("ring", "还没有录像（打开上面的开关就会开始录）");
+
+        content.addView(ghost("打开录制与回放网页（远程查看/下载）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openWeb("rec");
@@ -209,7 +219,7 @@ public class RecSettingsActivity extends Activity {
         final Cfg c = Cfg.get(this);
 
         content.addView(sectionTitle("哪些情况算事故（自动录下来）"));
-        final CheckBox reset = check("无密码进入设置（重置密码）", c.bool("rec_inc_reset_pwd"));
+        final CheckBox reset = check("重置密码（有人重置管理密码时）", c.bool("rec_inc_reset_pwd"));
         final CheckBox power = check("恶意断电（断电时同时发警报）", c.bool("rec_inc_power"));
         final CheckBox bg = check("退到后台", c.bool("rec_inc_background"));
         final CheckBox motion = check("画面变化", c.bool("rec_inc_motion"));
@@ -246,6 +256,9 @@ public class RecSettingsActivity extends Activity {
                 Ui.toast(RecSettingsActivity.this, "已保存");
             }
         }));
+        content.addView(sectionTitle("事故录像"));
+        addFileList("event", "还没有事故录像");
+
         content.addView(ghost("立即手动存一段（按事故前/后设置）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -351,12 +364,231 @@ public class RecSettingsActivity extends Activity {
                 Ui.toast(RecSettingsActivity.this, "已保存");
             }
         }));
-        content.addView(ghost("打开录制与回放网页（看课程录像/下载）", new View.OnClickListener() {
+        content.addView(sectionTitle("课程录像"));
+        addFileList("lesson", "还没有课程录像");
+
+        content.addView(ghost("打开录制与回放网页（远程查看/下载）", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openWeb("rec");
             }
         }));
+    }
+
+    /**
+     * 录像列表：勾选可批量删，点"播放"弹窗播放。
+     *
+     * @param kind ring / event / lesson
+     */
+    private void addFileList(final String kind, String emptyText) {
+        final Rec rec = Rec.get(this);
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.addView(box);
+
+        java.util.List<org.json.JSONObject> files = new java.util.ArrayList<org.json.JSONObject>();
+        try {
+            if ("ring".equals(kind)) {
+                org.json.JSONArray a = rec.listSegments(200);
+                for (int i = a.length() - 1; i >= 0; i--) {
+                    files.add(a.getJSONObject(i));
+                }
+            } else {
+                org.json.JSONArray a = rec.listFiles("lesson".equals(kind));
+                for (int i = 0; i < a.length(); i++) {
+                    files.add(a.getJSONObject(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (files.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText(emptyText);
+            empty.setTextSize(13);
+            empty.setTextColor(Color.parseColor("#6B7280"));
+            empty.setPadding(0, dp(6), 0, dp(6));
+            box.addView(empty);
+            Button refresh0 = ghost("刷新", null);
+            refresh0.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    render();
+                }
+            });
+            box.addView(refresh0);
+            return;
+        }
+
+        // 全选 + 批量删除
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        final CheckBox all = new CheckBox(this);
+        all.setText("全选（" + files.size() + " 个）");
+        all.setTextSize(13);
+        bar.addView(all);
+        final java.util.List<CheckBox> picks = new java.util.ArrayList<CheckBox>();
+        Button batch = danger("删除选中", null);
+        batch.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int n = 0;
+                for (int i = 0; i < picks.size(); i++) {
+                    if (picks.get(i).isChecked()) {
+                        String nm = (String) picks.get(i).getTag();
+                        try {
+                            deleteFile(kind, nm);
+                            n++;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                if (n == 0) {
+                    Ui.toast(RecSettingsActivity.this, "先勾选要删除的");
+                    return;
+                }
+                Ui.toast(RecSettingsActivity.this, "已删除 " + n + " 个");
+                render();
+            }
+        });
+        bar.addView(batch);
+        Button refresh = ghost("刷新", null);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                render();
+            }
+        });
+        bar.addView(refresh);
+        box.addView(bar);
+
+        for (final org.json.JSONObject f : files) {
+            final String name = f.optString("name");
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            final CheckBox ck = new CheckBox(this);
+            ck.setTag(name);
+            ck.setOnCheckedChangeListener(null);
+            picks.add(ck);
+            row.addView(ck);
+
+            TextView nm = new TextView(this);
+            String label = name;
+            String title = f.optString("title");
+            if (title != null && title.length() > 0) {
+                label = title + "（" + f.optString("teacher") + "）";
+            }
+            nm.setText(label);
+            nm.setTextSize(13);
+            nm.setSingleLine(true);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            android.widget.LinearLayout.LayoutParams lp =
+                    new android.widget.LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            nm.setLayoutParams(lp);
+            row.addView(nm);
+
+            Button play = ghost("播放", null);
+            play.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    playFile(kind, name);
+                }
+            });
+            row.addView(play);
+
+            Button del = ghost("删除", null);
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    deleteFile(kind, name);
+                    Ui.toast(RecSettingsActivity.this, "已删除：" + name);
+                    render();
+                }
+            });
+            row.addView(del);
+
+            box.addView(row);
+        }
+
+        all.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton v, boolean checked) {
+                for (CheckBox c : picks) {
+                    c.setChecked(checked);
+                }
+            }
+        });
+    }
+
+    private java.io.File fileOf(String kind, String name) {
+        Rec rec = Rec.get(this);
+        if ("ring".equals(kind)) {
+            return new java.io.File(rec.ringDir(), name);
+        }
+        if ("lesson".equals(kind)) {
+            return new java.io.File(rec.lessonDir(), name);
+        }
+        return new java.io.File(rec.eventDir(), name);
+    }
+
+    private void deleteFile(String kind, String name) {
+        Rec rec = Rec.get(this);
+        java.io.File f = fileOf(kind, name);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+        if ("ring".equals(kind)) {
+            rec.forgetSegment(name);
+        } else {
+            rec.removeFromIndex(kind, name);
+        }
+    }
+
+    /** 弹窗播放：VideoView 铺满弹窗，底下显示文件名。 */
+    private void playFile(String kind, String name) {
+        java.io.File f = fileOf(kind, name);
+        if (!f.exists()) {
+            Ui.toast(this, "文件不在了");
+            render();
+            return;
+        }
+        android.app.Dialog d = new android.app.Dialog(this,
+                android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+
+        android.widget.VideoView vv = new android.widget.VideoView(this);
+        android.widget.MediaController mc = new android.widget.MediaController(this);
+        mc.setAnchorView(vv);
+        vv.setMediaController(mc);
+        vv.setVideoPath(f.getAbsolutePath());
+        box.addView(vv, new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(12);
+        t.setPadding(dp(10), dp(6), dp(10), dp(6));
+        box.addView(t);
+
+        d.setContentView(box);
+        d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface di) {
+                try {
+                    vv.stopPlayback();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        d.show();
+        vv.start();
     }
 
     /** 清晰度下拉：480P / 720P / 1080P。 */

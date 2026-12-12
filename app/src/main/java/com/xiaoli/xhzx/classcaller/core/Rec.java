@@ -116,6 +116,8 @@ public final class Rec {
     private long ptsEpoch = 0;
     /** 本段第一个样本的 PTS（写入时减掉，让每段都从 0 开始） */
     private long segPtsBase = -1;
+    /** 本段第一个音频包的 PTS（音频同样按段归零） */
+    private long segABase = -1;
     /** MediaMuxer 不是线程安全的：音频线程和视频线程都要经这把锁写。 */
     private final Object muxLock = new Object();
     private long segSamples = 0;
@@ -194,6 +196,15 @@ public final class Rec {
     // ------------------------------------------------------------------ 生命周期
 
     /** 启动录制引擎（幂等）。是否真正开始编码取决于配置项 rec_on。 */
+    /** 采集期间需要前台服务（带 camera 类型），否则 App 一到后台系统就把摄像头掐了。 */
+    private void ensureForeground() {
+        try {
+            AudioKeepAlive.start(ctx);
+        } catch (Throwable e) {
+            Store.get().log("rec", "启动前台服务失败：" + e.getMessage());
+        }
+    }
+
     public void start() {
         if (running) {
             return;
@@ -332,6 +343,7 @@ public final class Rec {
         try {
             Cfg c = Cfg.get(ctx);
             Cameras.live().ensure(c.num("camera_index"), c.str("camera_quality"), fps);
+            ensureForeground();
             Store.get().log("rec", "已为录制打开摄像头会话");
         } catch (Throwable e) {
             Store.get().log("rec", "打开摄像头失败：" + e.getMessage());
@@ -671,10 +683,17 @@ public final class Rec {
             encOut++;
             ByteBuffer out = aEnc.getOutputBuffer(outIdx);
             if (out != null && aInfo.size > 0 && muxerStarted && aTrack >= 0 && curSegStart > 0) {
-                long nowMs = aInfo.presentationTimeUs / 1000L;
-                long rel = Math.max(0, nowMs - curSegStart) * 1000L;
+                // 时间戳按"本段第一个音频包"归零（以前用墙钟相减，量纲错乱，
+                // 合并后音轨时长会变成几万秒、播放器直接认不出音频）
+                if (segABase < 0) {
+                    segABase = aInfo.presentationTimeUs;
+                }
+                long rel = aInfo.presentationTimeUs - segABase;
+                if (rel < 0) {
+                    rel = 0;
+                }
                 if (rel <= aLastPtsUs) {
-                    rel = aLastPtsUs + 1000L;
+                    rel = aLastPtsUs + 1;
                 }
                 aLastPtsUs = rel;
                 aInfo.presentationTimeUs = rel;
@@ -740,6 +759,14 @@ public final class Rec {
     private void ensureEncoder(int w, int h) {
         if (encoder != null && width == w && height == h) {
             return;
+        }
+        // 分辨率变了：先把当前分段收尾，再换编码器。
+        // 否则同一个 mp4 里会混进两种分辨率的帧，合并/播放全乱（曾导致成品只有几帧）。
+        if (muxer != null) {
+            try {
+                closeMuxer();
+            } catch (Throwable ignored) {
+            }
         }
         closeEncoder();
         try {
@@ -902,6 +929,7 @@ public final class Rec {
                 aLastPtsUs = 0;
                 segMinPtsUs = 0;
                 segPtsBase = -1;
+                segABase = -1;
                 muxer = new MediaMuxer(curSeg.getAbsolutePath(),
                         MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 trackIndex = muxer.addTrack(outFmt);
@@ -954,11 +982,18 @@ public final class Rec {
         if (muxer == null || !muxerStarted) {
             return;
         }
-        long ageMs = System.currentTimeMillis() - curSegStart;
-        // 连续录像模式下段更长（少生成文件），否则按 rec_seg_sec
-        int target = cfgInt("rec_cont_days", 0) > 0 ? 60 : segSec;
+        long nowMs2 = System.currentTimeMillis();
+        long ageMs = nowMs2 - curSegStart;
+        // 按需求：常规录制"一分钟一个文件，0 秒录到 59 秒"→ 按整分钟对齐切分
+        boolean minuteAligned = savingContinuous();
+        boolean crossedMinute = minuteAligned
+                && (nowMs2 / 60_000L) != (curSegStart / 60_000L);
+        int target = minuteAligned ? 60 : segSec;
         // 只在关键帧处切，保证每段都能独立播放
-        if (ageMs < target * 1000L || !keyFrame) {
+        if (!keyFrame) {
+            return;
+        }
+        if (!crossedMinute && ageMs < target * 1000L) {
             return;
         }
         closeMuxer();

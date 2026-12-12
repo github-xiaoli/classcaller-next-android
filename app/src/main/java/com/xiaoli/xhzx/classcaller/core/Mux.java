@@ -50,8 +50,40 @@ final class Mux {
         Map<Integer, Long> trackLastPts = new LinkedHashMap<Integer, Long>();
 
         int segDone = 0;
+        int skipped = 0;
+        boolean smallWarned = false;
+
+        // 先按"最新的一段"确定基准格式：录课/改清晰度会让同一次录制里出现不同分辨率，
+        // 用第一段当基准会把后面（也就是真正想要的那部分）全跳过。
+        List<Rec.Seg> ordered = new ArrayList<Rec.Seg>(segs);
+        java.util.Collections.sort(ordered, new java.util.Comparator<Rec.Seg>() {
+            @Override
+            public int compare(Rec.Seg a, Rec.Seg b) {
+                return Long.compare(a.startMs, b.startMs);
+            }
+        });
+        for (int i = ordered.size() - 1; i >= 0 && FORMATS.isEmpty(); i--) {
+            Rec.Seg sg = ordered.get(i);
+            MediaExtractor probe = new MediaExtractor();
+            try {
+                probe.setDataSource(sg.file.getAbsolutePath());
+                for (int k = 0; k < probe.getTrackCount(); k++) {
+                    MediaFormat pf = probe.getTrackFormat(k);
+                    String pm = pf.getString(MediaFormat.KEY_MIME);
+                    if (pm != null && (pm.startsWith("video/") || pm.startsWith("audio/"))) {
+                        FORMATS.put(pm, pf);
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                try {
+                    probe.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         try {
-            for (Rec.Seg seg : segs) {
+            for (Rec.Seg seg : ordered) {
                 if (seg == null || seg.file == null || !seg.file.exists() || seg.file.length() == 0) {
                     continue;
                 }
@@ -81,6 +113,15 @@ final class Mux {
                             continue;
                         }
                         Integer outTrack = outTrackByMime.get(mime);
+                        if (started) {
+                            // 分辨率/编码参数变了的分段直接跳过：
+                            // 拼进去会因为 SPS/PPS 不一致导致整段花屏、解码器报 non-existing PPS
+                            MediaFormat outFmt = muxerFormat(outTrackByMime, mime);
+                            if (!sameFormat(outFmt, f)) {
+                                skipped++;
+                                continue;
+                            }
+                        }
                         if (!started) {
                             // 第一段：创建输出轨
                             if (muxer == null) {
@@ -96,6 +137,9 @@ final class Mux {
                                 continue;
                             }
                             outTrackByMime.put(mime, outTrack);
+                            if (!FORMATS.containsKey(mime)) {
+                                FORMATS.put(mime, f);
+                            }
                             trackOffset.put(outTrack, 0L);
                         }
                         if (outTrack == null) {
@@ -122,47 +166,81 @@ final class Mux {
                         started = true;
                     }
 
-                    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                    // 关键：每条源轨单独用一个 MediaExtractor 读。
+                    // 同一个 extractor 里"读完 A 轨再切 B 轨"会把游标搞乱，
+                    // 结果视频轨里被塞进音频大小的样本 → ffprobe 报 missing picture。
+                    java.util.List<Object[]> items = new java.util.ArrayList<Object[]>();
                     for (Map.Entry<Integer, Integer> e : map.entrySet()) {
                         int srcTrack = e.getKey();
                         int outTrack = e.getValue();
-                        ex.selectTrack(srcTrack);
+                        MediaExtractor one = new MediaExtractor();
+                        try {
+                            one.setDataSource(seg.file.getAbsolutePath());
+                            one.selectTrack(srcTrack);
+                            ByteBuffer sb = ByteBuffer.allocate(2 * 1024 * 1024);
+                            while (true) {
+                                sb.clear();
+                                int size = one.readSampleData(sb, 0);
+                                if (size < 0) {
+                                    break;
+                                }
+                                long pts = one.getSampleTime();
+                                if (pts < 0) {
+                                    break;
+                                }
+                                byte[] copy = new byte[size];
+                                sb.position(0);
+                                sb.limit(size);
+                                sb.get(copy);
+                                int flags = (one.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                                        ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
+                                items.add(new Object[]{pts, outTrack, copy, flags});
+                                one.advance();
+                            }
+                        } finally {
+                            try {
+                                one.release();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    java.util.Collections.sort(items, new java.util.Comparator<Object[]>() {
+                        @Override
+                        public int compare(Object[] a, Object[] b) {
+                            return Long.compare((Long) a[0], (Long) b[0]);
+                        }
+                    });
+
+                    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                    for (Object[] it : items) {
+                        long pts = (Long) it[0];
+                        int outTrack = (Integer) it[1];
+                        byte[] data = (byte[]) it[2];
+                        int flags = (Integer) it[3];
                         long base = trackOffset.get(outTrack);
                         long last = trackLastPts.containsKey(outTrack) ? trackLastPts.get(outTrack) : base;
-
-                        while (true) {
-                            buf.clear();
-                            int size = ex.readSampleData(buf, 0);
-                            if (size < 0) {
-                                break;
-                            }
-                            buf.position(0);
-                            buf.limit(size);
-                            long pts = ex.getSampleTime();
-                            if (pts < 0) {
-                                break;
-                            }
-                            bi.offset = 0;
-                            bi.size = size;
-                            long outPts = base + pts;
-                            if (outPts <= last) {
-                                outPts = last + 1;      // 同一轨内必须严格递增
-                            }
-                            bi.presentationTimeUs = outPts;
-                            bi.flags = (ex.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0
-                                    ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
-                            try {
-                                muxer.writeSampleData(outTrack, buf, bi);
-                                last = outPts;
-                            } catch (Throwable we) {
-                                Log.w(TAG, "写入失败 track=" + outTrack + " size=" + size
-                                        + " pts=" + outPts, we);
-                            }
-                            ex.advance();
+                        long outPts = base + pts;
+                        if (outPts <= last) {
+                            outPts = last + 1;
                         }
-                        trackLastPts.put(outTrack, last);
-                        // 下一段这条轨接在后面
-                        trackOffset.put(outTrack, last + 1);
+                        bi.offset = 0;
+                        bi.size = data.length;
+                        bi.presentationTimeUs = outPts;
+                        bi.flags = flags;
+                        try {
+                            muxer.writeSampleData(outTrack, ByteBuffer.wrap(data), bi);
+                            trackLastPts.put(outTrack, outPts);
+                        } catch (Throwable we) {
+                            if (!smallWarned) {
+                                Log.w(TAG, "写入失败 track=" + outTrack + " size=" + data.length
+                                        + " pts=" + outPts, we);
+                                smallWarned = true;
+                            }
+                        }
+                    }
+                    for (Integer ot : map.values()) {
+                        long last = trackLastPts.containsKey(ot) ? trackLastPts.get(ot) : 0L;
+                        trackOffset.put(ot, last + 1);
                     }
                     segDone++;
                 } finally {
@@ -208,6 +286,41 @@ final class Mux {
      *
      * @return 是否成功；失败时原文件保持不变
      */
+    /** 输出轨已有的格式（按 mime 找）。 */
+    private static MediaFormat muxerFormat(Map<String, Integer> byMime, String mime) {
+        return FORMATS.get(mime);
+    }
+
+    /** 两段格式是否一致（分辨率/编码配置相同才可直接拼接）。 */
+    private static boolean sameFormat(MediaFormat out, MediaFormat seg) {
+        if (out == null || seg == null) {
+            return true;
+        }
+        // 注意：KEY_MIME 是字符串，不能进 getInteger 比较（否则每次都比失败 → 除第一段外全被跳过）
+        String m1 = out.getString(MediaFormat.KEY_MIME);
+        String m2 = seg.getString(MediaFormat.KEY_MIME);
+        if (m1 != null && m2 != null && !m1.equals(m2)) {
+            return false;
+        }
+        for (String key : new String[]{MediaFormat.KEY_WIDTH,
+                MediaFormat.KEY_HEIGHT, MediaFormat.KEY_SAMPLE_RATE, MediaFormat.KEY_CHANNEL_COUNT}) {
+            if (!out.containsKey(key) || !seg.containsKey(key)) {
+                continue;
+            }
+            try {
+                if (out.getInteger(key) != seg.getInteger(key)) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** mime → 首段格式，供拼接前比对。 */
+    private static final Map<String, MediaFormat> FORMATS = new LinkedHashMap<String, MediaFormat>();
+
     static boolean faststart(File f) {
         File tmp = new File(f.getAbsolutePath() + ".faststart");
         java.io.RandomAccessFile in = null;

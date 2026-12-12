@@ -74,7 +74,7 @@
         <service
             android:name=".core.AudioKeepAlive"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|camera" />
 
         <!-- Dhizuku 用户服务：必须在这里声明，Dhizuku 才能 bindUserService 起来。
          缺了这条会表现为「提权不可用 / Dhizuku 服务没连上」。 -->
