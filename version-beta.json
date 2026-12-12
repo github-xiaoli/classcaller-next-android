@@ -1,8 +1,8 @@
 {
-  "version": "0.2.49",
+  "version": "0.2.50",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.49/ClassCaller-Android-v0.2.49-release.apk",
-  "size": 15983754,
-  "notes": "录制修复版：解决成品放不出来的三处根因（合并按轨读取并按时间戳交错写入、格式比对修正、换清晰度前先收尾分段）；清晰度优先 4:3（修掉 720x720 方图）；音轨时间戳归零（修掉音轨时长几万秒）；常规录制按整分钟切段（0-59 秒一个文件）；前台服务加 camera 类型，App 到后台仍持续录制；录课退出设置页/切到后台不中断；三子页均有录像列表与弹窗播放，支持单条与批量删除。",
-  "sha256": "3f4a266968c1028810630bac3f8cf04872def6616bf0d087651229a740eda01d"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.50/ClassCaller-Android-v0.2.50-release.apk",
+  "size": 15984669,
+  "notes": "录制完善版：新增「使用哪个摄像头」(后置/前置)；视频时间戳改回真实时钟，修掉录出来视频比音频短几十秒的问题；合并时任一轨格式不一致则整段跳过，音视频时长对齐；常规录制固定整分钟切段(0-59秒一个文件)；事故录像/录课成品均在真机用 ffprobe 验证：时长与音频一致、0 解码错误、可直接播放。",
+  "sha256": "21e47649b010c078651d964d4d22653e14eeb0310931cc0fbf9efab24311fed2"
 }
