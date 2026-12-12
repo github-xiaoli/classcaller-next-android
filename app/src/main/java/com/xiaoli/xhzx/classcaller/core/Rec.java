@@ -1622,8 +1622,10 @@ public final class Rec {
         try {
             Store.get().log("rec.cam", "超过 15 秒没收到画面帧，重开摄像头预览");
             Cameras.live().close();
-            Cfg c = Cfg.get(ctx);
-            Cameras.live().ensure(cfgIntZ("rec_camera", 0), c.str("camera_quality"), fps);
+            // 必须用和录制路径完全相同的参数重开：以前这里用的是 camera_quality（"high"），
+            // 而录制用的是清晰度档位（"720p"），两者不相等 → ensure() 每次都判定"参数变了"，
+            // 于是每 15 秒关一次再开一次，永远拿不到画面（真机上表现为反复 CONNECT/DISCONNECT）。
+            Cameras.live().ensure(cfgIntZ("rec_camera", 0), profile, fps);
             lastFrameAt = now;
         } catch (Throwable e) {
             Store.get().log("rec.cam", "重开摄像头失败：" + e.getMessage());
