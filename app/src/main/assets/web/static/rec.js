@@ -115,7 +115,18 @@
         video.src = URL.createObjectURL(b);
         tip.textContent = "";
       } else {
-        video.src = localUrl(kind, item.name);
+        // 先用设备直链（可边下边播）；万一取不到（跨域/远端壳页）就退回分块拉取
+        const probe = await fetch(localUrl(kind, item.name), { method: "HEAD" })
+          .then((r) => r.ok).catch(() => false);
+        if (probe) {
+          video.src = localUrl(kind, item.name);
+        } else {
+          const b = await remoteBlob(kind, item.name, (p2) => {
+            tip.textContent = "正在从设备拉取… " + Math.round(p2 * 100) + "%";
+          });
+          video.src = URL.createObjectURL(b);
+        }
+        tip.textContent = "";
       }
       video.play().catch(() => {});
     } catch (e) {
@@ -191,8 +202,33 @@
       deleteOne(kind, f.name);
     };
     op.append(play, del);
+    tr.dataset.name = f.name || "";
     tr.append(ck, nm, sz, tm, op);
     return tr;
+  }
+
+  /** 按文件名过滤三个列表。 */
+  function applySearch() {
+    const pairs = [
+      ["rec-ev-search", "rec-ev-body"],
+      ["rec-ls-search", "rec-ls-body"],
+      ["rec-seg-search", "rec-seg-body"],
+    ];
+    pairs.forEach(([inputId, bodyId]) => {
+      const box = $(inputId);
+      const body = $(bodyId);
+      if (!box || !body) return;
+      const kw = String(box.value || "").trim().toLowerCase();
+      let shown = 0;
+      Array.from(body.children).forEach((tr) => {
+        const name = String(tr.dataset.name || "").toLowerCase();
+        const hit = !kw || name.indexOf(kw) >= 0;
+        tr.classList.toggle("hidden", !hit);
+        if (hit) shown++;
+      });
+      const cnt = $(bodyId.replace("-body", "-count"));
+      if (cnt) cnt.textContent = kw ? "匹配 " + shown + " 个" : cnt.dataset.all || cnt.textContent;
+    });
   }
 
   async function loadAll() {
@@ -200,8 +236,11 @@
       api("rec.events", {}),
       api("rec.segments", { limit: 60 }),
     ]);
-    const events = ev.events || [], lessons = ev.lessons || [];
-    const segs = seg.segments || [];
+    // 新的排前面（文件名里带时间戳，按名倒序即可）
+    const byNewest = (a, b) => String(b.name || "").localeCompare(String(a.name || ""));
+    const events = (ev.events || []).slice().sort(byNewest);
+    const lessons = (ev.lessons || []).slice().sort(byNewest);
+    const segs = (seg.segments || []).slice().sort(byNewest);
 
     const evBody = $("rec-ev-body");
     evBody.innerHTML = "";
@@ -220,7 +259,7 @@
 
     const segBody = $("rec-seg-body");
     segBody.innerHTML = "";
-    segs.slice().reverse().forEach((f) => segBody.appendChild(row("ring", f)));
+    segs.forEach((f) => segBody.appendChild(row("ring", f)));
     $("rec-seg-empty").classList.toggle("hidden", segs.length > 0);
     $("rec-seg-count").textContent = "共 " + segs.length + " 段";
   }
@@ -303,6 +342,11 @@
   /* ------------------------------------------------------------------ 初始化 */
   registerPage("rec", {
     init() {
+      // 搜索框：按文件名过滤
+      ["rec-ev-search", "rec-ls-search", "rec-seg-search"].forEach((id) => {
+        const box = $(id);
+        if (box) box.oninput = applySearch;
+      });
       // 子页切换
       document.querySelectorAll(".rec-tab").forEach((b) => {
         b.onclick = () => {

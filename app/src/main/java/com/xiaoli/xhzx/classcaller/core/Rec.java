@@ -1181,6 +1181,29 @@ public final class Rec {
 
     /** 事后窗口结束：合并成品，写入事件清单。 */
     private void finishEvent(Event ev) {
+        // 先把正在写的那一段收尾：没写完的 mp4 没有 moov，合并时会被判为坏文件整段丢掉，
+        // 表现就是"选了后 1 分钟，成品只有前 1 分钟"。
+        try {
+            closeMuxer();
+        } catch (Throwable ignored) {
+        }
+        // 收尾后再扫一遍，把刚好落在窗口里的那几段补进来（包括刚关掉的那段）
+        long from = ev.at - ev.preSec * 1000L;
+        long to = ev.at + ev.postSec * 1000L;
+        synchronized (segs) {
+            for (Seg s : segs) {
+                if (s.file == null || !s.file.exists()) {
+                    continue;
+                }
+                if (s.endMs() >= from && s.startMs <= to) {
+                    synchronized (ev.segList) {
+                        if (!ev.segList.contains(s)) {
+                            ev.segList.add(s);
+                        }
+                    }
+                }
+            }
+        }
         List<Seg> mine = new ArrayList<Seg>();
         // 只认本事件自己记下的分段（不再按 eventId 反查，避免被后来的事件抢走）
         synchronized (ev.segList) {
@@ -1209,7 +1232,8 @@ public final class Rec {
             ev.file = out.getName();
             ev.size = out.length();
             ev.segments = mine.size();
-            Store.get().log("rec.event", "事故片段已生成：" + name + "（" + (out.length() / 1024 / 1024) + "MB）");
+            Store.get().log("rec.event", "事故片段已生成：" + name + "（" + (out.length() / 1024 / 1024)
+                    + "MB，" + mine.size() + " 段，应约 " + (ev.preSec + ev.postSec) + " 秒）");
             appendIndex(ev);
         } catch (Throwable e) {
             Store.get().log("rec.event", "合并失败：" + e.getMessage());

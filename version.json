@@ -1,8 +1,8 @@
 {
-  "version": "0.2.50",
+  "version": "0.2.51",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.50/ClassCaller-Android-v0.2.50-release.apk",
-  "size": 15984669,
-  "notes": "录制完善版：新增「使用哪个摄像头」(后置/前置)；视频时间戳改回真实时钟，修掉录出来视频比音频短几十秒的问题；合并时任一轨格式不一致则整段跳过，音视频时长对齐；常规录制固定整分钟切段(0-59秒一个文件)；事故录像/录课成品均在真机用 ffprobe 验证：时长与音频一致、0 解码错误、可直接播放。",
-  "sha256": "21e47649b010c078651d964d4d22653e14eeb0310931cc0fbf9efab24311fed2"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.51/ClassCaller-Android-v0.2.51-release.apk",
+  "size": 15984614,
+  "notes": "关键修复：看门狗重开摄像头时参数与录制不一致，导致每 15 秒关/开一次、画面中断——表现为「分段只有 6 秒」「事故没录到」。已改为与录制完全一致的档位参数；实测帧率稳定、分段严格按整分钟切（xx:00 起，第 59 秒结束，每段约 22MB）、事故成品音视频时长一致且 0 解码错误。",
+  "sha256": "25f8f00f8adfc2caeaa26e97033e76e3949d15d99073dd4a3d4509cffabd64a9"
 }

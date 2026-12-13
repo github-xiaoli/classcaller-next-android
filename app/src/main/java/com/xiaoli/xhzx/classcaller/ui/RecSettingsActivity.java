@@ -408,6 +408,13 @@ public class RecSettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
 
+        java.util.Collections.sort(files, new java.util.Comparator<org.json.JSONObject>() {
+            @Override
+            public int compare(org.json.JSONObject a, org.json.JSONObject b) {
+                return b.optString("name").compareTo(a.optString("name"));
+            }
+        });
+
         if (files.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText(emptyText);
@@ -426,6 +433,13 @@ public class RecSettingsActivity extends Activity {
             return;
         }
 
+        // 按文件名搜索
+        final EditText search = new EditText(this);
+        search.setHint("按文件名搜索…");
+        search.setSingleLine(true);
+        search.setTextSize(13);
+        content.addView(search);
+
         // 全选 + 批量删除
         android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
         bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -435,6 +449,8 @@ public class RecSettingsActivity extends Activity {
         all.setTextSize(13);
         bar.addView(all);
         final java.util.List<CheckBox> picks = new java.util.ArrayList<CheckBox>();
+        final java.util.List<android.view.View> rows = new java.util.ArrayList<android.view.View>();
+        final java.util.List<String> names = new java.util.ArrayList<String>();
         Button batch = danger("删除选中", null);
         batch.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -519,7 +535,28 @@ public class RecSettingsActivity extends Activity {
             row.addView(del);
 
             box.addView(row);
+            rows.add(row);
+            names.add(name);
         }
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s2, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s2, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e2) {
+                String kw = e2 == null ? "" : e2.toString().trim().toLowerCase();
+                for (int i = 0; i < rows.size(); i++) {
+                    boolean hit = kw.length() == 0 || names.get(i).toLowerCase().contains(kw);
+                    rows.get(i).setVisibility(hit ? View.VISIBLE : View.GONE);
+                }
+            }
+        });
 
         all.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override

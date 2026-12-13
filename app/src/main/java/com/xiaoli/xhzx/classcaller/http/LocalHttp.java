@@ -553,7 +553,14 @@ public final class LocalHttp {
                         start = Long.parseLong(a);
                     }
                     if (b.length() > 0) {
-                        end = Long.parseLong(b);
+                        if (a.length() == 0) {
+                            // "bytes=-1024" 表示"最后 1024 字节"，不是"前 1024 字节"
+                            long tail = Long.parseLong(b);
+                            start = Math.max(0, total - tail);
+                            end = total - 1;
+                        } else {
+                            end = Long.parseLong(b);
+                        }
                     }
                     if (end >= total) {
                         end = total - 1;
