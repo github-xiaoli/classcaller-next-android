@@ -43,6 +43,18 @@
 .rec-est b { color: #1f2430; }
 .rec-warn { color: #b91c1c; font-size: 13px; }
 .rec-warn.hidden { display: none; }
+
+/* 按小时分组的组标题行 + 按时间调取条 */
+.fs-table tr.rec-hour td { background: #EEF2FF; color: #1D4ED8; font-weight: 600;
+  font-size: 13px; padding: 6px 10px; border-top: 1px solid #DBEAFE; }
+.rec-jump { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 10px; padding: 8px 12px; background: #F8FAFC; border: 1px solid #E2E8F0;
+  border-radius: 8px; font-size: 13px; }
+.rec-jump input[type=time] { padding: 4px 8px; border: 1px solid #CBD5E1; border-radius: 6px;
+  font-size: 14px; }
+.rec-search { margin: 6px 0; }
+.rec-search input { width: 100%; max-width: 320px; padding: 5px 10px;
+  border: 1px solid #CBD5E1; border-radius: 6px; font-size: 13px; }
 </style>
 <link rel="stylesheet" href="/static/local.css">
 

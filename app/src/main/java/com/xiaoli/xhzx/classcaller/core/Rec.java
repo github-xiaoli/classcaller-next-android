@@ -1425,10 +1425,18 @@ public final class Rec {
         }
         lessonStartAt = 0;
         final long to = System.currentTimeMillis();
+        // 下课时正在写的那一段没有 moov，MediaExtractor 会整段跳过（实测 20 秒的课只出 14 秒）。
+        // 下课本就是个天然边界，这里先把它收尾再合并。
+        try {
+            closeMuxer();
+        } catch (Throwable ignored) {
+        }
         final List<Seg> mine = new ArrayList<Seg>();
         synchronized (segs) {
             for (Seg s : segs) {
-                if (s.startMs >= from - 1000 && s.startMs <= to) {
+                // 按"重叠"挑段：跨过开课时刻的那一段也要（以前按段起点挑，会把开头漏掉）
+                long end = s.endMs > 0 ? s.endMs : s.startMs;
+                if (end >= from && s.startMs <= to) {
                     mine.add(s);
                 }
             }
@@ -1440,7 +1448,15 @@ public final class Rec {
             }
         });
         if (mine.isEmpty()) {
-            Store.get().log("rec.lesson", "录课结束但没有可用分段（可能刚开就停了）");
+            StringBuilder sb = new StringBuilder();
+            synchronized (segs) {
+                for (Seg s : segs) {
+                    sb.append(s.file.getName()).append(":start=").append(s.startMs)
+                      .append(",end=").append(s.endMs).append(" ");
+                }
+            }
+            Store.get().log("rec.lesson", "录课结束但没有可用分段 from=" + from + " to=" + to
+                    + " 现有段[" + sb + "]");
             return "";
         }
         String safe = lessonName.replaceAll("[\\\\/:*?\"<>|]", "_");
@@ -1575,10 +1591,13 @@ public final class Rec {
                 if (!lessons) {
                     String ty = "manual";
                     String nm2 = f.getName();
-                    if (nm2.startsWith("event_")) {
-                        int p2 = nm2.indexOf('_', 6);
-                        if (p2 > 6) {
-                            ty = nm2.substring(6, p2);
+                    // 名字形如 event_reset_pwd_20261214_201615.mp4，类型里本身带下划线，
+                    // 不能按第一个下划线截（会把 reset_pwd 截成 reset）
+                    String[] kinds = {"reset_pwd", "power", "background", "motion", "manual", "exit"};
+                    for (String kd : kinds) {
+                        if (nm2.startsWith("event_" + kd + "_")) {
+                            ty = kd;
+                            break;
                         }
                     }
                     o.put("type", ty);

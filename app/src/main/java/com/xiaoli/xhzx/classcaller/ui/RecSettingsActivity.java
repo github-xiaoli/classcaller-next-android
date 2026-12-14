@@ -547,6 +547,11 @@ public class RecSettingsActivity extends Activity {
             String title = f.optString("title");
             if (title != null && title.length() > 0) {
                 label = title + "（" + f.optString("teacher") + "）";
+            } else if ("event".equals(kind)) {
+                String lb2 = f.optString("label");
+                if (lb2.length() > 0) {
+                    label = "【" + lb2 + "】" + name;
+                }
             }
             nm.setText(label);
             nm.setTextSize(13);

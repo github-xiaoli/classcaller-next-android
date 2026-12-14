@@ -264,7 +264,8 @@
 
     const evBody = $("rec-ev-body");
     evBody.innerHTML = "";
-    events.forEach((f) => evBody.appendChild(row("event", f)));
+    events.forEach((f) => evBody.appendChild(row("event", f,
+      (f.label ? "【" + f.label + "】" : "") + f.name)));
     $("rec-ev-empty").classList.toggle("hidden", events.length > 0);
     $("rec-ev-count").textContent = "共 " + events.length + " 个";
 
