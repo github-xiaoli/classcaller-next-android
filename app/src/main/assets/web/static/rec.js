@@ -89,11 +89,30 @@
         </div>
         <video id="rec-modal-video" controls playsinline preload="metadata"></video>
         <div class="rec-modal-tip" id="rec-modal-tip"></div>
+        <div class="rec-modal-nav">
+          <button id="rec-modal-prev" class="btn ghost">◀ 上一个</button>
+          <button id="rec-modal-next" class="btn ghost">下一个 ▶</button>
+          <button id="rec-modal-full" class="btn ghost">全屏</button>
+        </div>
       </div>`;
     document.body.appendChild(modal);
     modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
     $("rec-modal-close").onclick = closeModal;
     $("rec-modal-more").onclick = () => $("rec-modal-menu").classList.toggle("hidden");
+    $("rec-modal-prev").onclick = () => stepFile(-1);
+    $("rec-modal-next").onclick = () => stepFile(1);
+    $("rec-modal-full").onclick = () => {
+      const v = $("rec-modal-video");
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        (document.exitFullscreen || document.webkitExitFullscreen || (() => {})).call(document);
+      } else if (v.requestFullscreen) {
+        v.requestFullscreen();
+      } else if (v.webkitRequestFullscreen) {
+        v.webkitRequestFullscreen();
+      } else {
+        toast("这个浏览器不支持全屏");
+      }
+    };
     return modal;
   }
 
@@ -105,8 +124,21 @@
     modal = null;
   }
 
+  const LISTS = { ring: [], event: [], lesson: [] };
+  let curKind = "ring", curList = [], curIdx = -1;
+
+  function stepFile(d) {
+    if (!curList || curIdx < 0) { toast("没有相邻的录像"); return; }
+    const ni = curIdx + d;
+    if (ni < 0 || ni >= curList.length) { toast(d < 0 ? "已经是第一个" : "已经是最后一个"); return; }
+    openPlayer(curKind, curList[ni]);
+  }
+
   async function openPlayer(kind, item) {
     ensureModal();
+    curKind = kind;
+    curList = LISTS[kind] || [];
+    curIdx = curList.findIndex((x) => x && x.name === item.name);
     const video = $("rec-modal-video");
     const tip = $("rec-modal-tip");
     $("rec-modal-title").textContent = item.name;
@@ -261,6 +293,10 @@
     const events = (ev.events || []).slice().sort(byNewest);
     const lessons = (ev.lessons || []).slice().sort(byNewest);
     const segs = (seg.segments || []).slice().sort(byNewest);
+
+    LISTS.event = events;
+    LISTS.lesson = lessons;
+    LISTS.ring = segs;
 
     const evBody = $("rec-ev-body");
     evBody.innerHTML = "";
@@ -418,14 +454,16 @@
           const v = ($("rec-jump-time") || {}).value || "";
           if (!v) { toast("先选一个时间，例如 18:30"); return; }
           const segs2 = (await api("rec.segments", { limit: 2000 })).segments || [];
-          const target = v;                                  // "18:30"
-          const hit = segs2.find((f) => {
-            const d = new Date(Number(f.at));
-            const p2 = (x) => String(x).padStart(2, "0");
-            return p2(d.getHours()) + ":" + p2(d.getMinutes()) === target;
+          const wantMs = new Date(v).getTime();          // "2026-12-14T18:30"
+          if (!wantMs) { toast("先选好日期和时间"); return; }
+          // 取"开始时间不晚于所选时刻"的最近一段
+          let hit = null, best = -1;
+          segs2.forEach((f) => {
+            const at = Number(f.at || 0);
+            if (at <= wantMs && at > best) { best = at; hit = f; }
           });
-          if (!hit) { toast("这个时间没有录像（可能没录到）"); return; }
-          openPlayer("ring", hit, Number(hit.at));
+          if (!hit) { toast("这个时间之前没有录像（可能没录到）"); return; }
+          openPlayer("ring", hit);
         };
       }
       $("rec-profile").onchange = scheduleEstimate;

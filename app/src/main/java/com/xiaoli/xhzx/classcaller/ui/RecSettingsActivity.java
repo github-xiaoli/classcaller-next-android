@@ -408,6 +408,9 @@ public class RecSettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
 
+        playFiles = files;
+        playKind = kind;
+
         java.util.Collections.sort(files, new java.util.Comparator<org.json.JSONObject>() {
             @Override
             public int compare(org.json.JSONObject a, org.json.JSONObject b) {
@@ -433,47 +436,61 @@ public class RecSettingsActivity extends Activity {
             return;
         }
 
-        // 常规录像：按时间调取（输入 时:分 就跳到那一段）
+        // 常规录像：按日期时间调取（弹日期+时间选择框），放列表最上面
         if ("ring".equals(kind)) {
             android.widget.LinearLayout jr = new android.widget.LinearLayout(this);
             jr.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             jr.setGravity(Gravity.CENTER_VERTICAL);
-            final EditText jt = new EditText(this);
-            jt.setHint("按时间调取，例如 18:30");
-            jt.setSingleLine(true);
-            jt.setTextSize(13);
-            jt.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            jr.addView(jt);
-            Button jb = ghost("调取", null);
+            TextView jl = new TextView(this);
+            jl.setText("调取录像：");
+            jl.setTextSize(13);
+            jr.addView(jl);
+            Button jb = ghost("选择日期与时间…", null);
             jb.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    String want = jt.getText().toString().trim();
-                    if (want.length() < 4) {
-                        Ui.toast(RecSettingsActivity.this, "请输入时间，例如 18:30");
-                        return;
-                    }
-                    String[] hp = want.split(":");
-                    String hh = pad2(hp.length > 0 ? hp[0].trim() : "0");
-                    String mm = pad2(hp.length > 1 ? hp[1].trim() : "0");
-                    String target = hh + ":" + mm;
-                    for (org.json.JSONObject f : files) {
-                        long at = f.optLong("at", 0);
-                        java.util.Calendar cal = java.util.Calendar.getInstance();
-                        cal.setTimeInMillis(at);
-                        String hm = pad2(String.valueOf(cal.get(java.util.Calendar.HOUR_OF_DAY)))
-                                + ":" + pad2(String.valueOf(cal.get(java.util.Calendar.MINUTE)));
-                        if (hm.equals(target)) {
-                            playFile("ring", f.optString("name"), at);
-                            return;
-                        }
-                    }
-                    Ui.toast(RecSettingsActivity.this, "这个时间没有录像：" + target);
+                    final java.util.Calendar c0 = java.util.Calendar.getInstance();
+                    new android.app.DatePickerDialog(RecSettingsActivity.this,
+                            new android.app.DatePickerDialog.OnDateSetListener() {
+                                @Override
+                                public void onDateSet(android.widget.DatePicker dp,
+                                                      final int y, final int m, final int d) {
+                                    new android.app.TimePickerDialog(RecSettingsActivity.this,
+                                            new android.app.TimePickerDialog.OnTimeSetListener() {
+                                                @Override
+                                                public void onTimeSet(android.widget.TimePicker tp,
+                                                                      int hh, int mm) {
+                                                    java.util.Calendar want = java.util.Calendar.getInstance();
+                                                    want.set(y, m, d, hh, mm, 0);
+                                                    want.set(java.util.Calendar.MILLISECOND, 0);
+                                                    long wantMs = want.getTimeInMillis();
+                                                    // 取"开始时间不晚于所选时刻"的最近一段
+                                                    org.json.JSONObject best = null;
+                                                    long bestAt = Long.MIN_VALUE;
+                                                    for (org.json.JSONObject f : files) {
+                                                        long at = f.optLong("at", 0);
+                                                        if (at <= wantMs && at > bestAt) {
+                                                            bestAt = at;
+                                                            best = f;
+                                                        }
+                                                    }
+                                                    if (best == null) {
+                                                        Ui.toast(RecSettingsActivity.this,
+                                                                "这个时间之前没有录像");
+                                                        return;
+                                                    }
+                                                    int bi = files.indexOf(best);
+                                                    playFile("ring", best.optString("name"), bestAt, bi);
+                                                }
+                                            }, c0.get(java.util.Calendar.HOUR_OF_DAY),
+                                            c0.get(java.util.Calendar.MINUTE), true).show();
+                                }
+                            }, c0.get(java.util.Calendar.YEAR), c0.get(java.util.Calendar.MONTH),
+                            c0.get(java.util.Calendar.DAY_OF_MONTH)).show();
                 }
             });
             jr.addView(jb);
-            content.addView(jr);
+            box.addView(jr, 0);      // 列表最上面
         }
 
         // 按文件名搜索
@@ -502,20 +519,36 @@ public class RecSettingsActivity extends Activity {
                 int n = 0;
                 for (int i = 0; i < picks.size(); i++) {
                     if (picks.get(i).isChecked()) {
-                        String nm = (String) picks.get(i).getTag();
-                        try {
-                            deleteFile(kind, nm);
-                            n++;
-                        } catch (Throwable ignored) {
-                        }
+                        n++;
                     }
                 }
                 if (n == 0) {
                     Ui.toast(RecSettingsActivity.this, "先勾选要删除的");
                     return;
                 }
-                Ui.toast(RecSettingsActivity.this, "已删除 " + n + " 个");
-                render();
+                final int total = n;
+                new android.app.AlertDialog.Builder(RecSettingsActivity.this)
+                        .setTitle("删除录像")
+                        .setMessage("确定删除选中的 " + total + " 个文件？删掉就找不回来了。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface di, int w) {
+                                int done = 0;
+                                for (int i = 0; i < picks.size(); i++) {
+                                    if (picks.get(i).isChecked()) {
+                                        String nm = (String) picks.get(i).getTag();
+                                        try {
+                                            deleteFile(kind, nm);
+                                            done++;
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
+                                }
+                                Ui.toast(RecSettingsActivity.this, "已删除 " + done + " 个");
+                                render();
+                            }
+                        }).show();
             }
         });
         bar.addView(batch);
@@ -576,9 +609,18 @@ public class RecSettingsActivity extends Activity {
             del.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    deleteFile(kind, name);
-                    Ui.toast(RecSettingsActivity.this, "已删除：" + name);
-                    render();
+                    new android.app.AlertDialog.Builder(RecSettingsActivity.this)
+                            .setTitle("删除录像")
+                            .setMessage("确定删除 " + name + " ？删掉就找不回来了。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(android.content.DialogInterface di, int w) {
+                                    deleteFile(kind, name);
+                                    Ui.toast(RecSettingsActivity.this, "已删除：" + name);
+                                    render();
+                                }
+                            }).show();
                 }
             });
             row.addView(del);
@@ -684,38 +726,109 @@ public class RecSettingsActivity extends Activity {
         }
     }
 
+    /** 当前列表（上一个/下一个要用）。 */
+    private java.util.List<org.json.JSONObject> playFiles;
+    private String playKind = "ring";
+
     private void playFile(String kind, String name) {
         playFile(kind, name, 0L);
     }
 
-    /** 弹窗播放：VideoView 铺满弹窗，底下显示文件名与录制真实时间。 */
     private void playFile(String kind, String name, final long atMs) {
+        int idx = -1;
+        if (playFiles != null) {
+            for (int i = 0; i < playFiles.size(); i++) {
+                if (name.equals(playFiles.get(i).optString("name"))) {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+        playFile(kind, name, atMs, idx);
+    }
+
+    /** 弹窗播放：上一个 / 下一个 / 全屏。 */
+    private void playFile(final String kind, final String name, final long atMs, final int idx) {
         java.io.File f = fileOf(kind, name);
         if (!f.exists()) {
             Ui.toast(this, "文件不在了");
             render();
             return;
         }
-        android.app.Dialog d = new android.app.Dialog(this,
+        final android.app.Dialog d = new android.app.Dialog(this,
                 android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         box.setBackgroundColor(Color.BLACK);
 
-        android.widget.VideoView vv = new android.widget.VideoView(this);
+        final android.widget.VideoView vv = new android.widget.VideoView(this);
         android.widget.MediaController mc = new android.widget.MediaController(this);
         mc.setAnchorView(vv);
         vv.setMediaController(mc);
         vv.setVideoPath(f.getAbsolutePath());
-        box.addView(vv, new android.widget.LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+        final android.widget.LinearLayout.LayoutParams vpSmall =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
+        final android.widget.LinearLayout.LayoutParams vpFull =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        box.addView(vv, vpSmall);
 
-        TextView t = new TextView(this);
+        final TextView t = new TextView(this);
         t.setText(atMs > 0 ? (name + "  ·  录制时间 " + clockOf(atMs)) : name);
         t.setTextColor(Color.WHITE);
         t.setTextSize(12);
-        t.setPadding(dp(10), dp(6), dp(10), dp(6));
+        t.setPadding(dp(10), dp(4), dp(10), dp(4));
         box.addView(t);
+
+        android.widget.LinearLayout tools = new android.widget.LinearLayout(this);
+        tools.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER);
+        Button prev = ghost("上一个", null);
+        Button next = ghost("下一个", null);
+        final Button fs = ghost("全屏", null);
+        Button close = ghost("关闭", null);
+        tools.addView(prev);
+        tools.addView(next);
+        tools.addView(fs);
+        tools.addView(close);
+        box.addView(tools);
+
+        prev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                step(kind, d, idx, -1);
+            }
+        });
+        next.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                step(kind, d, idx, 1);
+            }
+        });
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        final boolean[] full = {false};
+        fs.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                full[0] = !full[0];
+                android.view.Window win = d.getWindow();
+                if (win != null) {
+                    win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                            full[0] ? ViewGroup.LayoutParams.MATCH_PARENT
+                                    : ViewGroup.LayoutParams.WRAP_CONTENT);
+                }
+                vv.setLayoutParams(full[0] ? vpFull : vpSmall);
+                box.setPadding(0, 0, 0, 0);
+                fs.setText(full[0] ? "退出全屏" : "全屏");
+                vv.requestLayout();
+            }
+        });
 
         d.setContentView(box);
         d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
@@ -728,7 +841,28 @@ public class RecSettingsActivity extends Activity {
             }
         });
         d.show();
+        android.view.Window w0 = d.getWindow();
+        if (w0 != null) {
+            w0.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.92),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
         vv.start();
+    }
+
+    /** 上一个 / 下一个。 */
+    private void step(String kind, android.app.Dialog d, int idx, int delta) {
+        if (playFiles == null || idx < 0) {
+            Ui.toast(this, "没有相邻的录像");
+            return;
+        }
+        int ni = idx + delta;
+        if (ni < 0 || ni >= playFiles.size()) {
+            Ui.toast(this, delta < 0 ? "已经是第一个" : "已经是最后一个");
+            return;
+        }
+        org.json.JSONObject it = playFiles.get(ni);
+        d.dismiss();
+        playFile(kind, it.optString("name"), it.optLong("at", 0), ni);
     }
 
     /** 摄像头下拉：后置 / 前置。 */

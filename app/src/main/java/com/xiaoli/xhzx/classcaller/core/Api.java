@@ -1050,6 +1050,23 @@ public final class Api {
             o.put("beta", cfg().bool("beta_channel"));
             java.io.File f = updateFile();
             boolean has = f != null && f.isFile() && f.length() > 4096;
+            // 上次下载剩下的旧包（版本比当前低）会让"安装"直接报"拒绝降级"，
+            // 所以这里发现就清掉，按"还没下载"处理
+            if (has) {
+                try {
+                    android.content.pm.PackageInfo pi = ctx.getPackageManager()
+                            .getPackageArchiveInfo(f.getAbsolutePath(), 0);
+                    android.content.pm.PackageInfo me = ctx.getPackageManager()
+                            .getPackageInfo(ctx.getPackageName(), 0);
+                    if (pi != null && pi.versionCode < me.versionCode) {
+                        log("update", "清理过期的更新包 v" + pi.versionCode);
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                        has = false;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             // 设备所有者是否就绪：决定能否静默安装，否则只能弹系统安装界面
             o.put("device_owner", com.xiaoli.xhzx.classcaller.priv.Priv.deviceOwnerReady(ctx));
             o.put("downloaded", has);
@@ -1471,6 +1488,13 @@ public final class Api {
         JSONObject bad = validateApk(f);
         if (bad != null) {
             log("update", "拒绝安装：" + bad.optString("error"));
+            String em = bad.optString("error");
+            if (em.contains("更低") || em.contains("降级")) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                dlState = "none";
+                bad.put("error", em + "；已清掉这个旧包，请重新检查更新并下载");
+            }
             return bad;
         }
         dlState = "installing";

@@ -148,6 +148,54 @@ public final class Rec {
         this.ringDir = dir("ring");
         this.eventDir = dir("events");
         this.lessonDir = dir("lessons");
+        restoreRing();
+    }
+
+    /**
+     * 进程重启后把磁盘上已有的分段接回 segs。
+     *
+     * <p>以前 segs 只在内存里：一重启就变空，接着 pruneRing 会把 ringDir 里的文件当
+     * "孤儿"全删掉 —— 表现就是"重启后录像全没了"。
+     */
+    private void restoreRing() {
+        try {
+            File[] all = ringDir.listFiles();
+            if (all == null) {
+                return;
+            }
+            java.text.SimpleDateFormat fmt =
+                    new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US);
+            List<Seg> found = new ArrayList<Seg>();
+            for (File f : all) {
+                String nm = f.getName();
+                if (!nm.startsWith("ring_") || !nm.endsWith(".mp4")) {
+                    continue;
+                }
+                String stamp = nm.substring(5, nm.length() - 4);
+                try {
+                    long t0 = fmt.parse(stamp).getTime();
+                    Seg s = new Seg(f, t0);
+                    s.endMs = Math.max(f.lastModified(), t0);
+                    found.add(s);
+                } catch (Throwable ignored) {
+                }
+            }
+            Collections.sort(found, new Comparator<Seg>() {
+                @Override
+                public int compare(Seg a, Seg b) {
+                    return Long.compare(a.startMs, b.startMs);
+                }
+            });
+            synchronized (segs) {
+                segs.clear();
+                segs.addAll(found);
+            }
+            if (!found.isEmpty()) {
+                Store.get().log("rec", "启动恢复环形成片 " + found.size() + " 段");
+            }
+        } catch (Throwable e) {
+            Store.get().log("rec", "恢复环形成片失败：" + e.getMessage());
+        }
     }
 
     public static synchronized Rec get(Context c) {
