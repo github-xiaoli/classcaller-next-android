@@ -118,6 +118,8 @@ public final class Rec {
     private long segPtsBase = -1;
     /** 本段第一个音频包的 PTS（音频同样按段归零） */
     private long segABase = -1;
+    /** 是否已经为本分钟的切点要过关键帧 */
+    private boolean syncRequested = false;
     /** MediaMuxer 不是线程安全的：音频线程和视频线程都要经这把锁写。 */
     private final Object muxLock = new Object();
     private long segSamples = 0;
@@ -988,14 +990,24 @@ public final class Rec {
         long nowMs2 = System.currentTimeMillis();
         long ageMs = nowMs2 - curSegStart;
         // 按需求：常规录制"一分钟一个文件，0 秒录到 59 秒"→ 按整分钟对齐切分
-        boolean minuteAligned = savingContinuous();
-        boolean crossedMinute = minuteAligned
-                && (nowMs2 / 60_000L) != (curSegStart / 60_000L);
+        // 不管有没有开"常规录制"（事故缓存同样用这套文件），分段一律按整分钟切
+        boolean minuteAligned = true;
+        boolean crossedMinute = (nowMs2 / 60_000L) != (curSegStart / 60_000L);
         int target = minuteAligned ? 60 : segSec;
-        // 只在关键帧处切，保证每段都能独立播放
+        // 跨过整分钟但当前帧不是关键帧：马上向编码器要一个，切点就不会慢到 1 秒以后
         if (!keyFrame) {
+            if (crossedMinute && !syncRequested) {
+                syncRequested = true;
+                try {
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putInt(android.media.MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+                    encoder.setParameters(b);
+                } catch (Throwable ignored) {
+                }
+            }
             return;
         }
+        syncRequested = false;
         if (!crossedMinute && ageMs < target * 1000L) {
             return;
         }
@@ -1171,22 +1183,27 @@ public final class Rec {
         }
         Store.get().log("rec.event", "已锁定 " + marked + " 段，"
                 + ev.postSec + " 秒后合并（" + ev.type + "）");
+        // 合并要等"当前正在写的那一段"收尾（没写完的 mp4 没有 moov，会被整段丢掉），
+        // 所以要推迟到下一个整分钟边界之后。
+        long now0 = System.currentTimeMillis();
+        long toMs = ev.at + ev.postSec * 1000L;
+        // 要等到"覆盖 to 的那一段"写完之后再合并：取 to 之后的第一个整分钟边界 + 3 秒
+        long fireAt = ((toMs + 59_999L) / 60_000L) * 60_000L + 3000L;
+        if (fireAt < now0 + 1000L) {
+            fireAt = ((now0 / 60_000L) + 1) * 60_000L + 3000L;
+        }
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
                 finishEvent(ev);
             }
-        }, ev.postSec * 1000L + 1000L);
+        }, Math.max(1000L, fireAt - now0));
     }
 
     /** 事后窗口结束：合并成品，写入事件清单。 */
     private void finishEvent(Event ev) {
-        // 先把正在写的那一段收尾：没写完的 mp4 没有 moov，合并时会被判为坏文件整段丢掉，
-        // 表现就是"选了后 1 分钟，成品只有前 1 分钟"。
-        try {
-            closeMuxer();
-        } catch (Throwable ignored) {
-        }
+        // 不再在这里切段（切段会打乱"整分钟一个文件"），改成合并后按时间精确裁剪：
+        // cutRange 会跳过没写完的当前段（它没有 moov，MediaExtractor 会直接报错跳过）。
         // 收尾后再扫一遍，把刚好落在窗口里的那几段补进来（包括刚关掉的那段）
         long from = ev.at - ev.preSec * 1000L;
         long to = ev.at + ev.postSec * 1000L;
@@ -1228,7 +1245,7 @@ public final class Rec {
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(ev.at)) + ".mp4";
         File out = new File(eventDir, name);
         try {
-            Mux.merge(mine, out);
+            Mux.cutRange(mine, out, ev.at - ev.preSec * 1000L, ev.at + ev.postSec * 1000L);
             ev.file = out.getName();
             ev.size = out.length();
             ev.segments = mine.size();
@@ -1430,7 +1447,7 @@ public final class Rec {
         File out = new File(lessonDir, "lesson_" + safe + "_"
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(from)) + ".mp4");
         try {
-            Mux.merge(mine, out);
+            Mux.cutRange(mine, out, from, to);
             // 元信息落到 lessonDir/index.jsonl，列表里能显示教师/起止时间
             try {
                 JSONObject o = new JSONObject();
@@ -1503,6 +1520,29 @@ public final class Rec {
         return arr;
     }
 
+    /** 事故类型的中文标签（列表里显示用）。 */
+    static String eventLabel(String ty) {
+        if ("reset_pwd".equals(ty)) {
+            return "重置密码";
+        }
+        if ("power".equals(ty)) {
+            return "恶意断电";
+        }
+        if ("background".equals(ty)) {
+            return "退到后台";
+        }
+        if ("motion".equals(ty)) {
+            return "画面变化";
+        }
+        if ("exit".equals(ty)) {
+            return "异常退出";
+        }
+        if ("manual".equals(ty)) {
+            return "手动保存";
+        }
+        return ty == null ? "事故" : ty;
+    }
+
     /** 列出目录里的成品文件（事件或录播课）。 */
     public JSONArray listFiles(boolean lessons) {
         File dir = lessons ? lessonDir : eventDir;
@@ -1532,6 +1572,18 @@ public final class Rec {
                 o.put("size", f.length());
                 o.put("at", f.lastModified());
                 o.put("kind", lessons ? "lesson" : "event");
+                if (!lessons) {
+                    String ty = "manual";
+                    String nm2 = f.getName();
+                    if (nm2.startsWith("event_")) {
+                        int p2 = nm2.indexOf('_', 6);
+                        if (p2 > 6) {
+                            ty = nm2.substring(6, p2);
+                        }
+                    }
+                    o.put("type", ty);
+                    o.put("label", eventLabel(ty));
+                }
                 if (meta != null && meta.containsKey(f.getName())) {
                     JSONObject m = meta.get(f.getName());
                     o.put("title", m.optString("title"));

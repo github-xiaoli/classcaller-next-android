@@ -32,6 +32,79 @@ final class Mux {
     private Mux() {
     }
 
+    /** 裁剪窗口（毫秒）。0 表示不裁，按整段合并。 */
+    private static long CUT_FROM = 0;
+    private static long CUT_TO = 0;
+
+    /**
+     * 按时间裁剪：把 segs 里 [fromMs, toMs] 这段重新封装成一个 mp4。
+     * 起点会对齐到该处最近的关键帧（关键帧间隔 1 秒，所以误差 ≤1 秒）。
+     */
+    static void cutRange(List<Rec.Seg> segs, File out, long fromMs, long toMs) throws Exception {
+        long start = firstKeyAtOrAfter(segs, fromMs);
+        Log.i(TAG, "cutRange 请求 [" + fromMs + "," + toMs + "] 关键帧对齐后=" + start
+                + " 期望时长=" + ((toMs - start) / 1000) + "s 段数=" + segs.size());
+        CUT_FROM = start;
+        CUT_TO = toMs;
+        try {
+            merge(segs, out);
+        } finally {
+            CUT_FROM = 0;
+            CUT_TO = 0;
+        }
+    }
+
+    /** 找到 >= fromMs 的第一个视频关键帧的绝对时间（不找就返回 fromMs）。 */
+    private static long firstKeyAtOrAfter(List<Rec.Seg> segs, long fromMs) {
+        try {
+            for (Rec.Seg s : segs) {
+                if (s == null || s.file == null || !s.file.exists()) {
+                    continue;
+                }
+                if (s.startMs + 120_000L < fromMs) {
+                    continue;
+                }
+                MediaExtractor ex = new MediaExtractor();
+                try {
+                    ex.setDataSource(s.file.getAbsolutePath());
+                    int vt = -1;
+                    for (int i = 0; i < ex.getTrackCount(); i++) {
+                        String m = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+                        if (m != null && m.startsWith("video/")) {
+                            vt = i;
+                            break;
+                        }
+                    }
+                    if (vt < 0) {
+                        continue;
+                    }
+                    ex.selectTrack(vt);
+                    while (true) {
+                        long pts = ex.getSampleTime();
+                        if (pts < 0) {
+                            break;
+                        }
+                        long abs = s.startMs + pts / 1000L;
+                        if (abs >= fromMs
+                                && (ex.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            return abs;
+                        }
+                        if (!ex.advance()) {
+                            break;
+                        }
+                    }
+                } finally {
+                    try {
+                        ex.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fromMs;
+    }
+
     static void merge(List<Rec.Seg> segs, File out) throws Exception {
         if (segs == null || segs.isEmpty()) {
             throw new IllegalArgumentException("没有可合并的分段");
@@ -192,6 +265,17 @@ final class Mux {
                                 if (pts < 0) {
                                     break;
                                 }
+                                if (CUT_TO > 0) {
+                                    long absMs = seg.startMs + pts / 1000L;
+                                    if (absMs < CUT_FROM) {
+                                        one.advance();
+                                        continue;
+                                    }
+                                    if (absMs > CUT_TO) {
+                                        break;
+                                    }
+                                    pts = (absMs - CUT_FROM) * 1000L;
+                                }
                                 byte[] copy = new byte[size];
                                 sb.position(0);
                                 sb.limit(size);
@@ -221,9 +305,16 @@ final class Mux {
                         int outTrack = (Integer) it[1];
                         byte[] data = (byte[]) it[2];
                         int flags = (Integer) it[3];
-                        long base = trackOffset.get(outTrack);
-                        long last = trackLastPts.containsKey(outTrack) ? trackLastPts.get(outTrack) : base;
-                        long outPts = base + pts;
+                        long last = trackLastPts.containsKey(outTrack) ? trackLastPts.get(outTrack) : -1L;
+                        long outPts;
+                        if (CUT_TO > 0) {
+                            // 裁剪模式下 pts 已经是"相对裁剪起点"的全局时间轴，
+                            // 不能再叠加每段偏移（否则每段都往后挪，成品比设定时长长的多）
+                            outPts = pts;
+                        } else {
+                            long base = trackOffset.get(outTrack);
+                            outPts = base + pts;
+                        }
                         if (outPts <= last) {
                             outPts = last + 1;
                         }
@@ -242,9 +333,11 @@ final class Mux {
                             }
                         }
                     }
-                    for (Integer ot : map.values()) {
-                        long last = trackLastPts.containsKey(ot) ? trackLastPts.get(ot) : 0L;
-                        trackOffset.put(ot, last + 1);
+                    if (CUT_TO == 0) {
+                        for (Integer ot : map.values()) {
+                            long last = trackLastPts.containsKey(ot) ? trackLastPts.get(ot) : 0L;
+                            trackOffset.put(ot, last + 1);
+                        }
                     }
                     segDone++;
                 } finally {

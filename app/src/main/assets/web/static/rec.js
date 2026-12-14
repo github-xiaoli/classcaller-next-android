@@ -28,6 +28,13 @@
     return (n / 1073741824).toFixed(2) + " GB";
   }
 
+  function fmtClock(ms) {
+    const d = new Date(Number(ms));
+    if (isNaN(d.getTime())) return "—";
+    const p = (x) => String(x).padStart(2, "0");
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
   function fmtTime(ms) {
     if (!ms) return "—";
     const d = new Date(Number(ms));
@@ -132,6 +139,19 @@
     } catch (e) {
       tip.textContent = "打不开：" + e.message;
     }
+    // 常规录像：进度条上显示录制时的真实时钟时间
+    if (window.__recClockTimer) { clearInterval(window.__recClockTimer); window.__recClockTimer = null; }
+    if (kind === "ring" && item.at) {
+      const update = () => {
+        const t = (video.currentTime || 0) * 1000;
+        tip.textContent = "录制时间 " + fmtClock(Number(item.at) + t);
+      };
+      video.ontimeupdate = update;
+      window.__recClockTimer = setInterval(update, 500);
+      update();
+    } else {
+      video.ontimeupdate = null;
+    }
     $("rec-modal-download").onclick = () => download(kind, item.name);
     $("rec-modal-delete").onclick = async () => {
       if (!confirm("确定删除 " + item.name + " ？")) return;
@@ -188,7 +208,7 @@
     const sz = document.createElement("td");
     sz.textContent = fmtBytes(f.size);
     const tm = document.createElement("td");
-    tm.textContent = fmtTime(f.at || f.start);
+    tm.textContent = (kind === "ring" && f.at) ? fmtClock(f.at) : fmtTime(f.at || f.start);
     const op = document.createElement("td");
     const play = document.createElement("button");
     play.className = "mini";
@@ -259,7 +279,29 @@
 
     const segBody = $("rec-seg-body");
     segBody.innerHTML = "";
-    segs.forEach((f) => segBody.appendChild(row("ring", f)));
+    // 按整点分组：每小时一个组标题，下面挂这一小时里的分钟文件
+    const pad2 = (x) => String(x).padStart(2, "0");
+    const groups = new Map();
+    segs.forEach((f) => {
+      const d = new Date(Number(f.at));
+      const key = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate())
+        + " " + pad2(d.getHours());
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    });
+    Array.from(groups.keys()).sort().reverse().forEach((key) => {
+      const arr = groups.get(key);
+      const bytes = arr.reduce((s2, x) => s2 + Number(x.size || 0), 0);
+      const head = document.createElement("tr");
+      head.className = "rec-hour";
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = key + ":00 – " + pad2((Number(key.slice(-2)) + 1) % 24)
+        + ":00    " + arr.length + " 段 · " + fmtBytes(bytes);
+      head.appendChild(td);
+      segBody.appendChild(head);
+      arr.forEach((f) => segBody.appendChild(row("ring", f)));
+    });
     $("rec-seg-empty").classList.toggle("hidden", segs.length > 0);
     $("rec-seg-count").textContent = "共 " + segs.length + " 段";
   }
@@ -369,6 +411,22 @@
         toast("已手动存一段（事故前/后按设置）");
         setTimeout(refresh, 1500);
       };
+      const jumpBtn = $("rec-jump-btn");
+      if (jumpBtn) {
+        jumpBtn.onclick = async () => {
+          const v = ($("rec-jump-time") || {}).value || "";
+          if (!v) { toast("先选一个时间，例如 18:30"); return; }
+          const segs2 = (await api("rec.segments", { limit: 2000 })).segments || [];
+          const target = v;                                  // "18:30"
+          const hit = segs2.find((f) => {
+            const d = new Date(Number(f.at));
+            const p2 = (x) => String(x).padStart(2, "0");
+            return p2(d.getHours()) + ":" + p2(d.getMinutes()) === target;
+          });
+          if (!hit) { toast("这个时间没有录像（可能没录到）"); return; }
+          openPlayer("ring", hit, Number(hit.at));
+        };
+      }
       $("rec-profile").onchange = scheduleEstimate;
       $("rec-keep-hours").oninput = scheduleEstimate;
       $("rec-fps").oninput = scheduleEstimate;

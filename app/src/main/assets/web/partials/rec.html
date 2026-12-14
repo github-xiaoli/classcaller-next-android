@@ -66,7 +66,12 @@
     </section>
 
     <section class="panel">
-      <h3 class="panel-title">最近录像（常规）</h3>
+      <h3 class="panel-title">最近录像（常规，按小时分组）</h3>
+      <div class="rec-jump">
+        <label>按时间调取：<input id="rec-jump-time" type="time" step="60"></label>
+        <button id="rec-jump-btn" class="btn">调取</button>
+        <span class="hint">输入 18:30 就跳到那个时间点；进度条上显示的是录制时的真实时间</span>
+      </div>
       <div class="rec-toolbar">
         <label class="hint"><input id="rec-seg-all" type="checkbox"> 全选</label>
         <button id="rec-seg-del" class="btn danger">删除选中</button>

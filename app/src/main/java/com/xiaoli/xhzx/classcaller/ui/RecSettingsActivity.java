@@ -433,6 +433,49 @@ public class RecSettingsActivity extends Activity {
             return;
         }
 
+        // 常规录像：按时间调取（输入 时:分 就跳到那一段）
+        if ("ring".equals(kind)) {
+            android.widget.LinearLayout jr = new android.widget.LinearLayout(this);
+            jr.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            jr.setGravity(Gravity.CENTER_VERTICAL);
+            final EditText jt = new EditText(this);
+            jt.setHint("按时间调取，例如 18:30");
+            jt.setSingleLine(true);
+            jt.setTextSize(13);
+            jt.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            jr.addView(jt);
+            Button jb = ghost("调取", null);
+            jb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String want = jt.getText().toString().trim();
+                    if (want.length() < 4) {
+                        Ui.toast(RecSettingsActivity.this, "请输入时间，例如 18:30");
+                        return;
+                    }
+                    String[] hp = want.split(":");
+                    String hh = pad2(hp.length > 0 ? hp[0].trim() : "0");
+                    String mm = pad2(hp.length > 1 ? hp[1].trim() : "0");
+                    String target = hh + ":" + mm;
+                    for (org.json.JSONObject f : files) {
+                        long at = f.optLong("at", 0);
+                        java.util.Calendar cal = java.util.Calendar.getInstance();
+                        cal.setTimeInMillis(at);
+                        String hm = pad2(String.valueOf(cal.get(java.util.Calendar.HOUR_OF_DAY)))
+                                + ":" + pad2(String.valueOf(cal.get(java.util.Calendar.MINUTE)));
+                        if (hm.equals(target)) {
+                            playFile("ring", f.optString("name"), at);
+                            return;
+                        }
+                    }
+                    Ui.toast(RecSettingsActivity.this, "这个时间没有录像：" + target);
+                }
+            });
+            jr.addView(jb);
+            content.addView(jr);
+        }
+
         // 按文件名搜索
         final EditText search = new EditText(this);
         search.setHint("按文件名搜索…");
@@ -450,6 +493,7 @@ public class RecSettingsActivity extends Activity {
         bar.addView(all);
         final java.util.List<CheckBox> picks = new java.util.ArrayList<CheckBox>();
         final java.util.List<android.view.View> rows = new java.util.ArrayList<android.view.View>();
+        String lastHourKey = "";
         final java.util.List<String> names = new java.util.ArrayList<String>();
         Button batch = danger("删除选中", null);
         batch.setOnClickListener(new View.OnClickListener() {
@@ -534,6 +578,19 @@ public class RecSettingsActivity extends Activity {
             });
             row.addView(del);
 
+            if ("ring".equals(kind)) {
+                long atMs = f.optLong("at", 0);
+                String hourKey = hourKeyOf(atMs);
+                if (!hourKey.equals(lastHourKey)) {
+                    lastHourKey = hourKey;
+                    TextView hd = new TextView(this);
+                    hd.setText(hourKey + ":00 – 下一个整点 · " + countInHour(files, hourKey) + " 段");
+                    hd.setTextSize(13);
+                    hd.setTextColor(Color.parseColor("#1D4ED8"));
+                    hd.setPadding(0, dp(8), 0, dp(2));
+                    box.addView(hd);
+                }
+            }
             box.addView(row);
             rows.add(row);
             names.add(name);
@@ -568,6 +625,37 @@ public class RecSettingsActivity extends Activity {
         });
     }
 
+    private static String pad2(String s) {
+        return s.length() >= 2 ? s : ("0" + s);
+    }
+
+    /** 显示录制时的真实时钟（进度跟着播放位置走）。 */
+    private String clockOf(long ms) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        return pad2(String.valueOf(c.get(java.util.Calendar.HOUR_OF_DAY))) + ":"
+                + pad2(String.valueOf(c.get(java.util.Calendar.MINUTE))) + ":"
+                + pad2(String.valueOf(c.get(java.util.Calendar.SECOND)));
+    }
+
+    private String hourKeyOf(long ms) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        return c.get(java.util.Calendar.YEAR) + "-" + pad2(String.valueOf(c.get(java.util.Calendar.MONTH) + 1))
+                + "-" + pad2(String.valueOf(c.get(java.util.Calendar.DAY_OF_MONTH)))
+                + " " + pad2(String.valueOf(c.get(java.util.Calendar.HOUR_OF_DAY)));
+    }
+
+    private int countInHour(java.util.List<org.json.JSONObject> files, String hourKey) {
+        int n = 0;
+        for (org.json.JSONObject f : files) {
+            if (hourKey.equals(hourKeyOf(f.optLong("at", 0)))) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     private java.io.File fileOf(String kind, String name) {
         Rec rec = Rec.get(this);
         if ("ring".equals(kind)) {
@@ -591,8 +679,12 @@ public class RecSettingsActivity extends Activity {
         }
     }
 
-    /** 弹窗播放：VideoView 铺满弹窗，底下显示文件名。 */
     private void playFile(String kind, String name) {
+        playFile(kind, name, 0L);
+    }
+
+    /** 弹窗播放：VideoView 铺满弹窗，底下显示文件名与录制真实时间。 */
+    private void playFile(String kind, String name, final long atMs) {
         java.io.File f = fileOf(kind, name);
         if (!f.exists()) {
             Ui.toast(this, "文件不在了");
@@ -614,7 +706,7 @@ public class RecSettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
 
         TextView t = new TextView(this);
-        t.setText(name);
+        t.setText(atMs > 0 ? (name + "  ·  录制时间 " + clockOf(atMs)) : name);
         t.setTextColor(Color.WHITE);
         t.setTextSize(12);
         t.setPadding(dp(10), dp(6), dp(10), dp(6));
