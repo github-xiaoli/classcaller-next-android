@@ -1,8 +1,8 @@
 {
-  "version": "0.2.53",
+  "version": "0.2.54",
   "prerelease": false,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.53/ClassCaller-Android-v0.2.53-release.apk",
-  "size": 15992873,
-  "notes": "录制改造版：①常规录像严格按整分钟切段（0~59 秒），按整点分组显示；②新增「按时间调取」回放：输入 18:30 直接跳到那段，播放时显示录制真实时间；③事故/录课片段按时间精确裁剪（前1+后1=119.7 秒），列表带中文事故类型标签；④事故合并推迟到事后窗口那一分钟写完之后，不再缺尾；⑤摄像头/麦克风启动即常驻。",
-  "sha256": "886c9ab4ab2d9ad8238d526e57c8f816a2120dc9a8f9a524750b61ae76ab7022"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.54/ClassCaller-Android-v0.2.54-release.apk",
+  "size": 15993937,
+  "notes": "录制收尾修复：录课结束先收尾当前分段再裁剪（20 秒的课现在出 20.02 秒）；事故类型按名精确解析，列表显示【重置密码】【恶意断电】【退到后台】【画面变化】【手动保存】；事故时长精确到秒（前1+后1=119.7秒）；常规录像整分钟切段并按整点分组，支持按时间调取回放并显示录制真实时间。",
+  "sha256": "fb2ca1b2939931904a2dbda091dd628a13ecc7f4cdfe72f81c5798264e555730"
 }
