@@ -1,8 +1,8 @@
 {
-  "version": "0.2.55",
+  "version": "0.2.57",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.55/ClassCaller-Android-v0.2.55-release.apk",
-  "size": 15998060,
-  "notes": "①删除加二次确认；②播放弹窗支持全屏 + 上一个/下一个；③常规录制调取改日期时间选择框并放到列表上方；④重启后自动从磁盘恢复环形分段（不再丢录像）；⑤更新：自动清理过期更新包、无设备所有者走系统安装界面。",
-  "sha256": "543d12334d5bff949d41ef5d15a6eabcacab781b4a9801798b78358c7e45df94"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.57/ClassCaller-Android-v0.2.57-release.apk",
+  "size": 16001754,
+  "notes": "①常规录制只能存 7-9 个已修（孤儿清理用 == 比 File，永远不相等，6 分钟后的段被当孤儿删掉）；②声音触发关死、事故标签补「异常声响/解除限制」，不再冒出【手动保存】事故；③断电告警插电即停：清播报队列+停当前语音+关红屏窗口；④事故播放显示「录像时间」与「距事故发生还有 N 秒」；⑤P2P 分块 32KB→256KB、4 路并行，不用等整段加载完。",
+  "sha256": "8990f04c39f29bcf857d0dce21ceb8b20a3977ca108520be959431c577b25b54"
 }
