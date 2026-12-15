@@ -47,24 +47,39 @@
   const localUrl = (kind, name) => "/rec/" + kind + "/" + encodeURIComponent(name);
 
   async function remoteBlob(kind, name, onProgress) {
-    const CH = 32 * 1024;
-    let offset = 0, total = 0;
-    const parts = [];
-    for (;;) {
-      const d = await api("rec.chunk", { kind, name, offset, len: CH });
-      total = d.size || total;
-      if (d.data) {
-        const bin = atob(d.data);
-        const u8 = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-        parts.push(u8);
-        offset += u8.length;
+    // 大块 + 并行：以前 32KB 串行，16MB 要 500 次往返（所以"要等加载完才能看"）。
+    const CH = 256 * 1024;
+    const PAR = 4;
+    const first = await api("rec.chunk", { kind, name, offset: 0, len: CH });
+    const total = first.size || 0;
+    if (!total) return new Blob([]);
+    const got = new Array(Math.ceil(total / CH)).fill(null);
+    const put = (idx, d) => {
+      const bin = atob(d || "");
+      const u8 = new Uint8Array(bin.length);
+      for (let i2 = 0; i2 < bin.length; i2++) u8[i2] = bin.charCodeAt(i2);
+      got[idx] = u8;
+    };
+    put(0, first.data);
+    let doneBytes = (first.data ? atob(first.data).length : 0);
+    if (onProgress) onProgress(doneBytes / total);
+
+    let next = 1;
+    const n = got.length;
+    async function worker() {
+      for (;;) {
+        const idx = next++;
+        if (idx >= n) return;
+        const off = idx * CH;
+        const d = await api("rec.chunk", { kind, name, offset: off, len: CH });
+        if (!d.data) return;
+        put(idx, d.data);
+        doneBytes += Math.ceil((d.data ? atob(d.data).length : 0));
+        if (onProgress) onProgress(Math.min(1, doneBytes / total));
       }
-      if (onProgress && total) onProgress(offset / total);
-      if (d.eof || !d.data) break;
-      if (offset > 512 * 1024 * 1024) break;
     }
-    return new Blob(parts, { type: "video/mp4" });
+    await Promise.all(Array.from({ length: PAR }, () => worker()));
+    return new Blob(got.filter(Boolean), { type: "video/mp4" });
   }
 
   /* ------------------------------------------------------- 播放器弹窗（⋯） */
@@ -173,10 +188,20 @@
     }
     // 常规录像：进度条上显示录制时的真实时钟时间
     if (window.__recClockTimer) { clearInterval(window.__recClockTimer); window.__recClockTimer = null; }
-    if (kind === "ring" && item.at) {
+    // 常规录像：显示录制真实时钟；事故录像：再显示"距事故发生还有 N 秒"
+    const clipStart = kind === "ring" ? Number(item.at || 0) : Number(item.clip_start || 0);
+    const incidentAt = kind === "event" ? Number(item.incident_at || 0) : 0;
+    if (clipStart > 0) {
       const update = () => {
-        const t = (video.currentTime || 0) * 1000;
-        tip.textContent = "录制时间 " + fmtClock(Number(item.at) + t);
+        const posMs = (video.currentTime || 0) * 1000;
+        const nowMs = clipStart + posMs;
+        let s2 = "录像时间 " + fmtClock(nowMs);
+        if (incidentAt > 0) {
+          const diff = Math.round((incidentAt - nowMs) / 1000);
+          s2 += diff > 0 ? ("  ·  距事故发生还有 " + diff + " 秒")
+                         : ("  ·  事故已过 " + (-diff) + " 秒");
+        }
+        tip.textContent = s2;
       };
       video.ontimeupdate = update;
       window.__recClockTimer = setInterval(update, 500);

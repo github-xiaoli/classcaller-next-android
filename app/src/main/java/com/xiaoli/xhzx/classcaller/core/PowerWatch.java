@@ -147,6 +147,19 @@ public final class PowerWatch {
             }
         } catch (Throwable ignored) {
         }
+        // 插电即停：不只是停"后面几轮"，正在念的那条也要立刻断，红屏窗口也要立刻关
+        try {
+            Speaker.get(ctx).stopNow();
+        } catch (Throwable ignored) {
+        }
+        try {
+            com.xiaoli.xhzx.classcaller.ui.AlarmActivity a =
+                    com.xiaoli.xhzx.classcaller.ui.AlarmActivity.CURRENT;
+            if (a != null) {
+                a.finish();
+            }
+        } catch (Throwable ignored) {
+        }
         Store.get().log("rec.power", "断电告警已停止");
     }
 

@@ -125,5 +125,11 @@
             android:name=".ui.SettingsGroupActivity"
             android:exported="false"
             android:label="设置" />
+
+        <provider
+            android:name=".prov.UpdateProvider"
+            android:authorities="com.xiaoli.xhzx.classcaller.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

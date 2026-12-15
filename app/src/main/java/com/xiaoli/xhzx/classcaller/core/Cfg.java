@@ -90,7 +90,8 @@ public final class Cfg {
         // ---------- 录制（监控录像 / 事故录像 / 录播课） ----------
         d.put("rec_on", false);              // 常规录制开关
         d.put("rec_profile", "720p");
-        d.put("rec_camera", 0);             // 录制用哪个摄像头：0=后置 1=前置        // 清晰度：480p / 720p / 1080p（保持 4:3）
+        d.put("rec_camera", 0);
+        d.put("rec_rotate", -1);        // 旋转提示：-1 自动，0/90/180/270 强制             // 录制用哪个摄像头：0=后置 1=前置        // 清晰度：480p / 720p / 1080p（保持 4:3）
         d.put("rec_keep_hours", 24);         // 连续录像滚动保留小时数 1~2400
         d.put("rec_inc_reset_pwd", true);    // 事故触发：无密码进设置（重置密码）
         d.put("rec_inc_power", true);        // 事故触发：恶意断电（同时发警报）
@@ -110,7 +111,7 @@ public final class Cfg {
         d.put("rec_event_keep_days", 30);    // 事件片段保留天数
         d.put("rec_lesson_keep_days", 0);    // 录播课保留天数，0=不自动删
         d.put("rec_motion_sensitivity", 1);  // 画面突变灵敏度 0保守 1中等 2灵敏
-        d.put("rec_sound_on", true);         // 异常声响触发
+        d.put("rec_sound_on", false);   // 异常声响触发：需求里已去掉，默认关         // 异常声响触发
         d.put("rec_sound_threshold", 70);    // 异常声响阈值（0~100）
         d.put("rec_motion_on", true);        // 画面突变触发
         d.put("rec_power_alarm", true);      // 断电警报（默认开）
@@ -260,6 +261,9 @@ public final class Cfg {
                 } else if ("rec_camera".equals(key)) {
                     lo = 0;
                     hi = 1;
+                } else if ("rec_rotate".equals(key)) {
+                    lo = -1;
+                    hi = 270;
                 } else if ("camera_index".equals(key)) {
                     lo = 0;
                     hi = 9;

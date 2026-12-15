@@ -693,7 +693,9 @@ public final class Rec {
         double need = 3.0 + (soundThreshold / 100.0) * 6.0;
         // 刚启动的 5 秒只用来建立基线，不判定，否则开机瞬间必误报
         boolean settling = now - aStartAt < 5000L;
-        if (cfgBool("rec_sound_on", true)
+        // 异常声响触发已在需求里取消（事故录制只有 4 个复选框）。
+        // 这里直接关死：老设备 prefs 里 rec_sound_on 可能还是 true，不能靠默认值。
+        if (false && cfgBool("rec_sound_on", true)
                 && !settling && ratio >= need && now - aLastSoundFire > 60_000L) {
             aLastSoundFire = now;
             aRebaseAt = now;      // 避免自己的报警声把基线顶上去
@@ -971,6 +973,42 @@ public final class Rec {
         }
     }
 
+    /**
+     * 写入 mp4 的旋转提示（播放器会照着转）。
+     *
+     * <p>手机横屏用时，摄像头传感器方向不一定是正的，不写提示的话录出来是躺着的。
+     * rec_rotate：-1=自动，0/90/180/270=强制。
+     */
+    private int rotationHint() {
+        try {
+            int force = cfgIntZ("rec_rotate", -1);
+            if (force >= 0 && force <= 270) {
+                return force;
+            }
+            int idx = cfgIntZ("rec_camera", 0);
+            android.hardware.Camera.CameraInfo info = new android.hardware.Camera.CameraInfo();
+            android.hardware.Camera.getCameraInfo(idx, info);
+            int deg = 0;
+            android.view.WindowManager wm = (android.view.WindowManager)
+                    ctx.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null && wm.getDefaultDisplay() != null) {
+                int r = wm.getDefaultDisplay().getRotation();
+                deg = r == android.view.Surface.ROTATION_90 ? 90
+                        : r == android.view.Surface.ROTATION_180 ? 180
+                        : r == android.view.Surface.ROTATION_270 ? 270 : 0;
+            }
+            int hint = info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT
+                    ? (info.orientation + deg) % 360
+                    : (info.orientation - deg + 360) % 360;
+            if (cfgBool("rec_rotate_plus180", false)) {
+                hint = (hint + 180) % 360;
+            }
+            return hint;
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
     private void startMuxer(MediaFormat outFmt) {
         Seg fresh;
         synchronized (muxLock) {
@@ -985,6 +1023,10 @@ public final class Rec {
                 segABase = -1;
                 muxer = new MediaMuxer(curSeg.getAbsolutePath(),
                         MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                try {
+                    muxer.setOrientationHint(rotationHint());
+                } catch (Throwable ignored) {
+                }
                 trackIndex = muxer.addTrack(outFmt);
                 aTrack = -1;
                 if (aFmt != null && cfgBool("rec_audio", true)) {
@@ -1159,13 +1201,17 @@ public final class Rec {
         if (all != null) {
             long cut = System.currentTimeMillis() - Math.max(preSec * 1000L, 60_000L) * 2;
             for (File f : all) {
-                if (f == curSeg || !f.getName().endsWith(".mp4")) {
+                if ((curSeg != null && f.getName().equals(curSeg.getName()))
+                        || !f.getName().endsWith(".mp4")) {
                     continue;
                 }
                 boolean tracked = false;
                 synchronized (segs) {
                     for (Seg s : segs) {
-                        if (s.file == f) {
+                        // 必须按"文件名"比：ringDir.listFiles() 每次都新建 File 对象，
+                        // 用 == 永远不相等 → 所有段都被当成孤儿，超过 6 分钟就删掉，
+                        // 于是"常规录制只能存 7-9 个"。
+                        if (s.file != null && s.file.getName().equals(f.getName())) {
                             tracked = true;
                             break;
                         }
@@ -1604,6 +1650,12 @@ public final class Rec {
         if ("manual".equals(ty)) {
             return "手动保存";
         }
+        if ("sound".equals(ty)) {
+            return "异常声响";
+        }
+        if ("unlock".equals(ty)) {
+            return "解除限制";
+        }
         return ty == null ? "事故" : ty;
     }
 
@@ -1629,6 +1681,7 @@ public final class Rec {
         });
         // 录课的元信息（课程名/教师/起止时间）存在 index.jsonl 里
         java.util.Map<String, JSONObject> meta = lessons ? lessonMeta() : null;
+        java.util.Map<String, JSONObject> emeta = lessons ? null : eventMeta();
         for (File f : list) {
             try {
                 JSONObject o = new JSONObject();
@@ -1641,7 +1694,8 @@ public final class Rec {
                     String nm2 = f.getName();
                     // 名字形如 event_reset_pwd_20261214_201615.mp4，类型里本身带下划线，
                     // 不能按第一个下划线截（会把 reset_pwd 截成 reset）
-                    String[] kinds = {"reset_pwd", "power", "background", "motion", "manual", "exit"};
+                    String[] kinds = {"reset_pwd", "power", "background", "motion",
+                            "manual", "exit", "sound", "unlock"};
                     for (String kd : kinds) {
                         if (nm2.startsWith("event_" + kd + "_")) {
                             ty = kd;
@@ -1650,6 +1704,17 @@ public final class Rec {
                     }
                     o.put("type", ty);
                     o.put("label", eventLabel(ty));
+                    // 事故时刻 / 裁剪起点：播放器要拿它算"实际时间"和"距事故发生还有几秒"
+                    if (emeta != null && emeta.containsKey(f.getName())) {
+                        JSONObject m = emeta.get(f.getName());
+                        long iat = m.optLong("at", 0);
+                        int pre = m.optInt("preSec", 0);
+                        if (iat > 0) {
+                            o.put("incident_at", iat);
+                            o.put("pre_sec", pre);
+                            o.put("clip_start", iat - pre * 1000L);
+                        }
+                    }
                 }
                 if (meta != null && meta.containsKey(f.getName())) {
                     JSONObject m = meta.get(f.getName());
@@ -1667,11 +1732,20 @@ public final class Rec {
         return arr;
     }
 
+    /** 读 eventDir/index.jsonl → 文件名 → 元信息（事故时刻 at / preSec / postSec）。 */
+    private java.util.Map<String, JSONObject> eventMeta() {
+        return readIndexMeta(eventDir);
+    }
+
     /** 读 lessonDir/index.jsonl → 文件名 → 元信息。 */
     private java.util.Map<String, JSONObject> lessonMeta() {
+        return readIndexMeta(lessonDir);
+    }
+
+    private java.util.Map<String, JSONObject> readIndexMeta(File dir) {
         java.util.Map<String, JSONObject> map = new java.util.HashMap<String, JSONObject>();
         try {
-            File idx = new File(lessonDir, "index.jsonl");
+            File idx = new File(dir, "index.jsonl");
             if (!idx.exists()) {
                 return map;
             }
@@ -2086,6 +2160,8 @@ public final class Rec {
                 o.put("id", id);
                 o.put("type", type);
                 o.put("at", at);
+                o.put("preSec", preSec);
+                o.put("postSec", postSec);
                 o.put("file", file);
                 o.put("size", size);
                 o.put("segments", segments);

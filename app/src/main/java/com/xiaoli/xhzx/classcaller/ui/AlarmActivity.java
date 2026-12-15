@@ -21,9 +21,13 @@ import com.xiaoli.xhzx.classcaller.core.PowerWatch;
  */
 public class AlarmActivity extends Activity {
 
+    /** 当前正在显示的告警界面（插电后要被 PowerWatch 直接关掉）。 */
+    public static volatile AlarmActivity CURRENT;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        CURRENT = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
@@ -67,6 +71,14 @@ public class AlarmActivity extends Activity {
         root.addView(stop, lp);
 
         setContentView(root);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (CURRENT == this) {
+            CURRENT = null;
+        }
+        super.onDestroy();
     }
 
     @Override

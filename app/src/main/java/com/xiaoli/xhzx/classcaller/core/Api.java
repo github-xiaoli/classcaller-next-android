@@ -219,7 +219,7 @@ public final class Api {
                         "rec_event_keep_days", "rec_lesson_keep_days",
                         "rec_inc_reset_pwd", "rec_inc_power", "rec_inc_background",
                         "rec_inc_motion", "rec_motion_sensitivity",
-                        "rec_lesson_profile", "rec_lesson_fps", "rec_audio", "rec_camera"};
+                        "rec_lesson_profile", "rec_lesson_fps", "rec_audio", "rec_camera", "rec_rotate"};
                 for (String k : keys) {
                     if (p.has(k)) {
                         patch.put(k, p.opt(k));
@@ -277,7 +277,7 @@ public final class Api {
                     throw new ApiError("文件不存在", "not_found", 404);
                 }
                 long off = Math.max(0, p.optLong("offset", 0));
-                int len = Math.min(48 * 1024, Math.max(1024, p.optInt("len", 32768)));
+                int len = Math.min(512 * 1024, Math.max(1024, p.optInt("len", 262144)));
                 long total = f.length();
                 if (off >= total) {
                     JSONObject o = new JSONObject();
@@ -1526,6 +1526,25 @@ public final class Api {
      */
     private JSONObject manualInstall(java.io.File f) {
         JSONObject out = new JSONObject();
+        // 先试"直接拉起系统安装器"（Android 7+ 必须走 content://）
+        try {
+            android.content.Intent it = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW);
+            it.setDataAndType(com.xiaoli.xhzx.classcaller.prov.UpdateProvider.uriFor(),
+                    "application/vnd.android.package-archive");
+            it.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(it);
+            log("update", "已用系统安装器打开更新包，等待用户点「安装」");
+            out.put("ok", true);
+            out.put("silent", false);
+            out.put("manual", true);
+            out.put("detail", "已弹出系统安装界面，请在平板上点「安装」");
+            return out;
+        } catch (Throwable e) {
+            log("update", "ACTION_VIEW 拉不起安装器：" + e.getMessage());
+        }
+        // 兜底：PackageInstaller 会话
         java.io.FileInputStream in = null;
         java.io.OutputStream os = null;
         try {
@@ -1569,16 +1588,16 @@ public final class Api {
                 out.put("error", "无法弹出安装界面（" + e.getClass().getSimpleName() + "："
                         + e.getMessage() + "）。请到「设备保护」授予 Dhizuku 设备所有者，"
                         + "或用文件管理器手动安装：" + f.getAbsolutePath());
-            } catch (Exception ignored) {
-            }
-            log("update", "手动安装失败：" + e);
-        } finally {
-            try {
-                if (os != null) os.close();
             } catch (Throwable ignored) {
             }
+        } finally {
             try {
-                if (in != null) in.close();
+                if (os != null) {
+                    os.close();
+                }
+                if (in != null) {
+                    in.close();
+                }
             } catch (Throwable ignored) {
             }
         }

@@ -768,7 +768,7 @@ public class RecSettingsActivity extends Activity {
         vv.setVideoPath(f.getAbsolutePath());
         final android.widget.LinearLayout.LayoutParams vpSmall =
                 new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(210));
         final android.widget.LinearLayout.LayoutParams vpFull =
                 new android.widget.LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -780,6 +780,54 @@ public class RecSettingsActivity extends Activity {
         t.setTextSize(12);
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
         box.addView(t);
+
+        // 事故录像：显示「录像实际时间」+「距事故发生还有 N 秒」（随播放进度走）
+        long clipStart2 = atMs;
+        long incidentAt2 = 0;
+        if ("event".equals(kind) && playFiles != null) {
+            for (org.json.JSONObject it2 : playFiles) {
+                if (name.equals(it2.optString("name"))) {
+                    clipStart2 = it2.optLong("clip_start", atMs);
+                    incidentAt2 = it2.optLong("incident_at", 0);
+                    break;
+                }
+            }
+        }
+        final long fClip = clipStart2;
+        final long fInc = incidentAt2;
+        if (fClip > 0) {
+            final android.os.Handler h2 =
+                    new android.os.Handler(android.os.Looper.getMainLooper());
+            final Runnable up = new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!d.isShowing()) {
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    long pos = 0;
+                    try {
+                        pos = vv.getCurrentPosition();
+                    } catch (Throwable ignored) {
+                    }
+                    StringBuilder sb2 = new StringBuilder(name)
+                            .append("  ·  录像时间 ").append(clockOf(fClip + pos));
+                    if (fInc > 0) {
+                        long diff = Math.round((fInc - (fClip + pos)) / 1000.0);
+                        if (diff > 0) {
+                            sb2.append("  ·  距事故发生还有 ").append(diff).append(" 秒");
+                        } else {
+                            sb2.append("  ·  事故已过 ").append(-diff).append(" 秒");
+                        }
+                    }
+                    t.setText(sb2.toString());
+                    h2.postDelayed(this, 500);
+                }
+            };
+            h2.post(up);
+        }
 
         android.widget.LinearLayout tools = new android.widget.LinearLayout(this);
         tools.setOrientation(android.widget.LinearLayout.HORIZONTAL);

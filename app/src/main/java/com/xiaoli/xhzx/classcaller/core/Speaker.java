@@ -183,6 +183,9 @@ public final class Speaker {
         });
     }
 
+    /** 当前正在播的那条（MediaPlayer 路径）的等待闩，stopNow 时提前放掉 */
+    private volatile CountDownLatch curLatch;
+
     private final java.util.Map<String, CountDownLatch> latches =
             new java.util.concurrent.ConcurrentHashMap<String, CountDownLatch>();
 
@@ -429,6 +432,48 @@ public final class Speaker {
     }
 
     // ------------------------------------------------------------- 播放器
+    /**
+     * 立刻停掉所有播报：清空队列 + 停掉正在念的那一条。
+     * 断电告警"插电即停"要用（以前只清了定时器，队伍里的还会继续念）。
+     */
+    public void stopNow() {
+        try {
+            queue.clear();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (tts != null) {
+                tts.stop();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            // 系统 TTS 被 stop 后不一定回调 onDone，这里把等着的闩全放掉，避免卡 90 秒
+            for (java.util.Map.Entry<String, CountDownLatch> e : latches.entrySet()) {
+                try {
+                    e.getValue().countDown();
+                } catch (Throwable ignored) {
+                }
+            }
+            latches.clear();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (player != null) {
+                player.stop();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            CountDownLatch l = curLatch;
+            curLatch = null;
+            if (l != null) {
+                l.countDown();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private synchronized boolean playFile(File f) {
         releasePlayer();
         try {
@@ -436,6 +481,7 @@ public final class Speaker {
             player.setAudioStreamType(AudioManager.STREAM_MUSIC);
             player.setDataSource(f.getAbsolutePath());
             final CountDownLatch done = new CountDownLatch(1);
+            curLatch = done;
             player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer mp) {
