@@ -237,18 +237,42 @@ public final class Priv {
         }
         try {
             if (dhizukuAvailable(ctx) && dhizukuGranted()) {
-                // 直连优先：本进程内以 DO 身份跑 PackageInstaller 会话
+                // ① 优先走 Dhizuku 用户服务：它跑在 Dhizuku 的设备所有者进程里（uid 是 DO），
+                //    PackageInstaller 才会认；本进程"直连"包装 DPM 装不了——
+                //    系统会报 SecurityException: Package com.rosan.dhizuku does not belong to <uid>。
+                String r = withService(ctx, new Call() {
+                    @Override
+                    public String run(CcUserService.Client c) {
+                        return c.installApk(apk, restoreBlock);
+                    }
+                });
+                if (r != null) {
+                    JSONObject j = new JSONObject(r);
+                    if (j.optBoolean("ok")) {
+                        return j;
+                    }
+                    Store.get(ctx).log("priv.fail",
+                            "用户服务静默安装失败：" + j.optString("error"));
+                } else {
+                    Store.get(ctx).log("priv.fail", "Dhizuku 服务没连上（安装）：" + dhizukuError);
+                }
+                // ② 用户服务不行，再试直连（有些 ROM 上直连反而可用）
                 if (DhizukuDpm.ready(ctx)) {
                     android.os.ParcelFileDescriptor pfd1 = null;
                     try {
                         pfd1 = android.os.ParcelFileDescriptor.open(apk,
                                 android.os.ParcelFileDescriptor.MODE_READ_ONLY);
-                        return new JSONObject(Protect.installApk(
+                        JSONObject j2 = new JSONObject(Protect.installApk(
                                 DhizukuDpm.dpCtx(), pfd1, restoreBlock));
+                        if (j2.optBoolean("ok")) {
+                            return j2;
+                        }
+                        Store.get(ctx).log("priv.fail",
+                                "直连静默安装失败：" + j2.optString("error"));
                     } catch (Throwable e) {
-                        Log.w(TAG, "直连安装失败，降级到用户服务", e);
-                        DhizukuDpm.reset();
+                        Log.w(TAG, "直连安装失败", e);
                     } finally {
+                        DhizukuDpm.reset();
                         try {
                             if (pfd1 != null) {
                                 pfd1.close();
@@ -257,17 +281,7 @@ public final class Priv {
                         }
                     }
                 }
-                String r = withService(ctx, new Call() {
-                    @Override
-                    public String run(CcUserService.Client c) {
-                        return c.installApk(apk, restoreBlock);
-                    }
-                });
-                if (r == null) {
-                    Store.get(ctx).log("priv.fail", "Dhizuku 服务没连上（安装）：" + dhizukuError);
-                    return fallback("Dhizuku 服务没连上：" + dhizukuError);
-                }
-                return new JSONObject(r);
+                return fallback("设备所有者静默安装失败：" + dhizukuError);
             }
             return fallback("没有设备所有者权限，无法静默安装");
         } catch (Throwable e) {

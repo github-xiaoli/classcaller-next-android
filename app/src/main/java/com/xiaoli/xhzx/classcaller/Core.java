@@ -28,8 +28,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.57";
-    public static final String VERSION_CODE = "59";
+    public static final String VERSION_NAME = "0.2.58";
+    public static final String VERSION_CODE = "60";
 
     private static Context app;
     private static Api api;

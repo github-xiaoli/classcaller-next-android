@@ -1759,7 +1759,11 @@ public final class Rec {
                 }
                 try {
                     JSONObject o = Json.parse(line);
+                    // 录课索引里字段叫 name；事故索引里叫 file
                     String nm = o.optString("name");
+                    if (nm == null || nm.length() == 0) {
+                        nm = o.optString("file");
+                    }
                     if (nm != null && nm.length() > 0) {
                         map.put(nm, o);
                     }
