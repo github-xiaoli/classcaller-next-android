@@ -1,8 +1,8 @@
 {
-  "version": "0.2.58",
+  "version": "0.2.59",
   "prerelease": true,
-  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.58/ClassCaller-Android-v0.2.58-release.apk",
-  "size": 16002029,
-  "notes": "①更新优先用设备所有者静默安装（Dhizuku 用户服务先走，直连兜底，最后才弹系统安装器）；②事故列表带 incident_at/clip_start，播放时显示「录像时间」与「距事故发生还有 N 秒」；③常规录制不再被 6 分钟清理（能存满 1 小时）；④声音触发已关，不再冒出【手动保存】事故；⑤断电告警插电即停；⑥P2P 分块 256KB 并行拉取。",
-  "sha256": "d1d2ca70e6f5e66cb53273376488ee05113f6a489f2d729fad9cacbb1a46f6f7"
+  "apk": "https://github.com/github-xiaoli/classcaller-next-android/releases/download/v0.2.59/ClassCaller-Android-v0.2.59-release.apk",
+  "size": 16003519,
+  "notes": "①「听声音/对讲」不再崩：开麦前录制先让出麦克风，关麦再还回去；②信息亭模式恢复：解除限制会同步关掉开关，白名单空了会自动补写，白名单不再写错包名；③进录制界面保持常亮，不再息屏掉线；④新增崩溃日志与每分钟看门狗：进程崩了会自动把界面拉回来。",
+  "sha256": "0fa03a4a93ff5a96cb378eecc04a99246540f4b0689241a08e3d7d0cb916d74f"
 }
