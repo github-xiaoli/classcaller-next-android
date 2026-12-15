@@ -29,10 +29,59 @@ import com.xiaoli.xhzx.classcaller.core.Store;
  */
 public class BootReceiver extends BroadcastReceiver {
 
+    /** 看门狗广播：每分钟一次，发现主程序心跳超时就把它拉起来。 */
+    public static final String WAKE_ACTION = "com.xiaoli.xhzx.classcaller.WAKE";
+
+    /** 注册「崩溃自愈」的定时唤醒（AlarmManager，不精确重复，一分钟一次）。 */
+    public static void scheduleWakeWatchdog(Context ctx) {
+        try {
+            android.app.AlarmManager am =
+                    (android.app.AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            Intent i = new Intent(ctx, BootReceiver.class);
+            i.setAction(WAKE_ACTION);
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) {
+                flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
+            }
+            android.app.PendingIntent pi =
+                    android.app.PendingIntent.getBroadcast(ctx, 0xCC02, i, flags);
+            am.setInexactRepeating(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    android.os.SystemClock.elapsedRealtime() + 60000L, 60000L, pi);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     public void onReceive(final Context context, Intent intent) {
         try {
             String action = intent == null ? "" : intent.getAction();
+            if (WAKE_ACTION.equals(action)) {
+                // 崩溃自愈：心跳文件 2 分钟没更新 → 认为进程已经死了，把界面重新拉起来
+                long last = 0;
+                try {
+                    java.io.File f = new java.io.File(context.getFilesDir(), "app_alive");
+                    if (f.exists()) {
+                        last = f.lastModified();
+                    }
+                } catch (Throwable ignored) {
+                }
+                long now = System.currentTimeMillis();
+                if (last <= 0 || now - last < 120_000L) {
+                    return;
+                }
+                try {
+                    Store.get(context).log("wake",
+                            "主程序心跳超时（" + ((now - last) / 1000) + " 秒没更新），自动拉起界面");
+                } catch (Throwable ignored) {
+                }
+                Core.ensure(context);
+                wakeScreen(context);
+                showMainActivity(context);
+                return;
+            }
             if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
                     && !"android.intent.action.QUICKBOOT_POWERON".equals(action)
                     && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)

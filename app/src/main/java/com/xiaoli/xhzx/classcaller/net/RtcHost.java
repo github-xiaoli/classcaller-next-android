@@ -437,8 +437,18 @@ public final class RtcHost {
         } catch (Throwable ignored) {
         }
         Store.get(ctx).log("p2p.mic", "麦克风已关闭（停止采集，避免回环）");
+        // 把麦克风还给录制；只有录制没在跑时才停前台服务（否则录制的摄像头/麦克风会被一起停掉）
+        boolean recRunning = false;
         try {
-            com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.stop(ctx);
+            com.xiaoli.xhzx.classcaller.core.Rec r2 = com.xiaoli.xhzx.classcaller.core.Rec.get(ctx);
+            r2.resumeAudioForP2p();
+            recRunning = r2.isRunning();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (!recRunning) {
+                com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.stop(ctx);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -451,6 +461,11 @@ public final class RtcHost {
     private void addMicToPeer(final Peer peer) {
         if (peer == null || peer.pc == null || peer.micAdded) {
             return;
+        }
+        // 先让录制那边把麦克风放出来，再建 WebRTC 的音频源（两路录音并发在 EMUI 上会崩）
+        try {
+            com.xiaoli.xhzx.classcaller.core.Rec.get(ctx).pauseAudioForP2p();
+        } catch (Throwable ignored) {
         }
         final AudioTrack mic = ensureMicTrack();
         if (mic == null) {
@@ -505,6 +520,11 @@ public final class RtcHost {
         try {
             if (on) {
                 micMutedByUser = false;
+                // 无论有没有 peer 连上，都先让录制的音频采集把麦克风放出来
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Rec.get(ctx).pauseAudioForP2p();
+                } catch (Throwable ignored) {
+                }
                 try {
                     com.xiaoli.xhzx.classcaller.core.AudioKeepAlive.start(ctx);
                 } catch (Throwable ignored) {

@@ -28,8 +28,8 @@ public final class Core {
 
     private static final String TAG = "Core";
 
-    public static final String VERSION_NAME = "0.2.58";
-    public static final String VERSION_CODE = "60";
+    public static final String VERSION_NAME = "0.2.59";
+    public static final String VERSION_CODE = "61";
 
     private static Context app;
     private static Api api;
@@ -74,6 +74,12 @@ public final class Core {
         // 手动打开 App 根本不会执行 —— 这是个真 bug。
         if (!onceAfterEnsure) {
             onceAfterEnsure = true;
+            installCrashLogger();
+            startAliveHeartbeat();
+            try {
+                com.xiaoli.xhzx.classcaller.BootReceiver.scheduleWakeWatchdog(app);
+            } catch (Throwable ignored) {
+            }
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -98,6 +104,67 @@ public final class Core {
                     syncOrgName();
                 }
             }, "priv-probe").start();
+        }
+    }
+
+    /** 把未捕获异常（Java 崩溃）写进运行日志，方便事后查「听声音就崩」这类问题。 */
+    private static void installCrashLogger() {
+        try {
+            final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+                @Override
+                public void uncaughtException(Thread t, Throwable e) {
+                    try {
+                        java.io.StringWriter sw = new java.io.StringWriter();
+                        e.printStackTrace(new java.io.PrintWriter(sw));
+                        String s = sw.toString();
+                        if (s.length() > 1200) {
+                            s = s.substring(0, 1200);
+                        }
+                        Store.get(app).log("crash",
+                                "未捕获异常（线程 " + t.getName() + "）：" + e + "\n" + s);
+                    } catch (Throwable ignored) {
+                    }
+                    if (prev != null) {
+                        prev.uncaughtException(t, e);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 存活心跳：每 10 秒写一次 filesDir/app_alive 的修改时间。
+     *
+     * <p>配合 {@link com.xiaoli.xhzx.classcaller.BootReceiver} 的定时唤醒（AlarmManager，每分钟一次）：
+     * 心跳超过 2 分钟没更新 = 进程已经死了（崩溃/被系统杀），就把界面重新拉起来。
+     * 以前 App 崩了就是「起不来」——没有任何人会再拉起它。
+     */
+    private static void startAliveHeartbeat() {
+        try {
+            Thread th = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    for (;;) {
+                        try {
+                            java.io.File f = new java.io.File(app.getFilesDir(), "app_alive");
+                            java.io.FileOutputStream o = new java.io.FileOutputStream(f, false);
+                            o.write(String.valueOf(System.currentTimeMillis()).getBytes("UTF-8"));
+                            o.close();
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            Thread.sleep(10000L);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                }
+            }, "cc-alive");
+            th.setDaemon(true);
+            th.start();
+        } catch (Throwable ignored) {
         }
     }
 

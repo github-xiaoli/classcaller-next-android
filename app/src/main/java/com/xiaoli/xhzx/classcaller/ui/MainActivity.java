@@ -1561,8 +1561,47 @@ public class MainActivity extends Activity {
             }
             android.app.admin.DevicePolicyManager dpm =
                     (android.app.admin.DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
-            if (dpm == null || !dpm.isLockTaskPermitted(getPackageName())) {
-                // 没白名单就不锁：宁可少一层保护，也不要每次开机弹窗
+            if (dpm != null && !dpm.isLockTaskPermitted(getPackageName())) {
+                // 白名单丢了（典型：「解除限制」把 setLockTaskPackages 清空了，但开关还开着）。
+                // 以前这里直接 return —— 静默不锁，看起来就是「信息亭模式失效」。
+                // 现在按配置重新 apply 一遍把白名单补回来，补完再锁。
+                try {
+                    com.xiaoli.xhzx.classcaller.core.Store.get(this).log("kiosk",
+                            "信息亭开着但锁定任务白名单是空的，自动补写");
+                } catch (Throwable ignored) {
+                }
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            com.xiaoli.xhzx.classcaller.priv.Priv.applyFromCfg(MainActivity.this);
+                        } catch (Throwable ignored) {
+                        }
+                        Ui.run(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    android.app.admin.DevicePolicyManager d2 =
+                                            (android.app.admin.DevicePolicyManager)
+                                                    getSystemService(DEVICE_POLICY_SERVICE);
+                                    if (d2 != null && d2.isLockTaskPermitted(getPackageName())
+                                            && !sKioskPaused) {
+                                        startLockTask();
+                                        try {
+                                            com.xiaoli.xhzx.classcaller.core.Store.get(MainActivity.this)
+                                                    .log("kiosk", "白名单已补写，信息亭重新锁定");
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+                    }
+                }, "kiosk-heal").start();
+                return;
+            }
+            if (dpm == null) {
                 return;
             }
             startLockTask();

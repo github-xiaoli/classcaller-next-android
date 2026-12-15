@@ -73,6 +73,8 @@ public final class Rec {
     private MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     // ---- 音频（AAC）：录音与"异常声响"检测共用同一路 AudioRecord，避免抢麦 ----
     private AudioRecord aRec;
+    /** 网页「听教室声音 / 对讲」占用麦克风期间，录制这边暂停读音频（避免两路录音互抢→native 崩） */
+    private volatile boolean aPaused = false;
     private MediaCodec aEnc;
     private MediaFormat aFmt;
     private Thread aThread;
@@ -652,11 +654,24 @@ public final class Rec {
         byte[] buf = new byte[4410];   // 约 50ms
         short[] sh = new short[4410 / 2];
         while (aRunning) {
+            if (aPaused) {
+                try {
+                    Thread.sleep(120);
+                } catch (InterruptedException ignored) {
+                }
+                continue;
+            }
             int n;
             try {
                 n = aRec.read(buf, 0, buf.length);
             } catch (Throwable e) {
+                if (aPaused) {
+                    continue;          // stop() 之后 read 会抛错，这是让麦的正常现象
+                }
                 break;
+            }
+            if (n < 0 && aPaused) {
+                continue;
             }
             if (n <= 0) {
                 continue;
@@ -767,6 +782,47 @@ public final class Rec {
                 }
             }
             aEnc.releaseOutputBuffer(outIdx, false);
+        }
+    }
+
+    /**
+     * 网页点「听教室声音 / 对讲」时调用：把录制这路的 AudioRecord 停掉，让 WebRTC 独占麦克风。
+     *
+     * <p>为什么必须让：录制是常驻的（44.1k 单声道 AAC），WebRTC 再开一路 48k 采集时，
+     * EMUI 9 上两路并发会失败——libwebrtc 是 native 层直接 abort（SIGABRT），
+     * Java 的 try/catch 拦不住，表现就是「一点听声音 App 就没了」。
+     */
+    public void pauseAudioForP2p() {
+        try {
+            if (!aRunning || aRec == null) {
+                return;
+            }
+            aPaused = true;
+            try {
+                aRec.stop();
+            } catch (Throwable ignored) {
+            }
+            Store.get().log("rec.audio", "网页听/讲中：录制音频暂时让出麦克风");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 网页「听 / 讲」结束：把录制的音频采集接回来。 */
+    public void resumeAudioForP2p() {
+        try {
+            if (!aPaused) {
+                return;
+            }
+            aPaused = false;
+            if (aRunning && aRec != null) {
+                try {
+                    aRec.startRecording();
+                } catch (Throwable ignored) {
+                }
+                aRebaseAt = 0;
+                Store.get().log("rec.audio", "网页听/讲结束：录制音频恢复");
+            }
+        } catch (Throwable ignored) {
         }
     }
 

@@ -44,6 +44,12 @@ public class RecSettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // 和叫号主界面一样常亮：进录制设置后如果息屏，系统会压后台网络 →
+        // P2P 信令掉线，「切到录制界面就要重新连接」。
+        try {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+        }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#F6F7F9"));

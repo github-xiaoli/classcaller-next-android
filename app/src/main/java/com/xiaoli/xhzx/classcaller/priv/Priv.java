@@ -147,6 +147,16 @@ public final class Priv {
     }
 
     public static JSONObject apply(Context ctx, JSONObject options) {
+        // 统一兜底：所有走 Dhizuku 的 apply 都要知道「白名单里写谁的包名」
+        try {
+            if (options == null) {
+                options = new JSONObject();
+            }
+            if (!options.has("self_pkg") || options.optString("self_pkg").length() == 0) {
+                options.put("self_pkg", ctx.getPackageName());
+            }
+        } catch (Throwable ignored) {
+        }
         // 自己就是设备所有者 → 直接在本进程干，不需要 Dhizuku 的用户服务
         if (isSelfDeviceOwner(ctx)) {
             try {
@@ -347,6 +357,10 @@ public final class Priv {
             opt.put("kiosk", cfg.bool("kiosk_enabled"));
             opt.put("volumeLock", cfg.bool("volume_enabled"));
             opt.put("airplaneOff", false);
+            // 必须带：Protect.apply 跑在 Dhizuku 进程/上下文里时，ctx.getPackageName() 是
+            // com.rosan.dhizuku —— 不传 self_pkg，锁定任务白名单就会写成 Dhizuku 的包名，
+            // isLockTaskPermitted(我们) 永远是 false → 信息亭静默失效。
+            opt.put("self_pkg", ctx.getPackageName());
         } catch (Exception ignored) {
         }
         return apply(ctx, opt);

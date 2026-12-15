@@ -1084,6 +1084,10 @@ public class SettingsTab {
                 try {
                     Cfg.get(a).update(new java.util.HashMap<String, Object>() {{
                         put("rec_unlocked", true);
+                        // Priv.clear() 会把锁定任务白名单清空（setLockTaskPackages 传空数组），
+                        // 解除限制后信息亭其实已经不锁了，开关必须跟着变 false，
+                        // 否则界面还勾着「信息亭」但实际不锁也不报错（=信息亭模式失效）。
+                        put("kiosk_enabled", false);
                     }});
                 } catch (Throwable ignored) {
                 }
